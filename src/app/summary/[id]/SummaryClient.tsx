@@ -82,40 +82,74 @@ export default function SummaryClient({ id }: { id: string }) {
     return () => clearInterval(interval);
   }, [isVerifyingPayment, data?.paid]);
 
-  // Handle Checkout initiation
+  // MOCK PAYMENT MODE: unlocks the report without charging
   const handleCheckout = async () => {
     setIsCheckingOut(true);
     setCheckoutError(null);
 
     try {
-      const res = await fetch("/api/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id }),
-      });
-
+      const [res] = await Promise.all([
+        fetch("/api/simulate-pay", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        }),
+        new Promise((resolve) => setTimeout(resolve, 500)),
+      ]);
       const json = await res.json();
-
-      if (!res.ok) {
-        throw new Error(json.error || "שגיאה ביצירת קישור לתשלום");
+      if (!res.ok || !json.token) {
+        throw new Error(json.error || "שגיאה בפתיחת הדוח");
       }
 
-      if (json.alreadyPaid && json.redirectUrl) {
-        window.location.href = json.redirectUrl;
-        return;
+      const fullRes = await fetch(`/api/summary/${id}?token=${json.token}`);
+      const full = await fullRes.json();
+      if (!fullRes.ok) {
+        throw new Error(full.error || "שגיאה בטעינת הדוח המלא");
       }
-
-      if (json.url) {
-        window.location.href = json.url;
-      } else {
-        throw new Error("לא התקבל קישור תשלום");
-      }
+      setData(full);
     } catch (err: any) {
       console.error(err);
-      setCheckoutError(err.message || "שגיאה בפתיחת עמוד התשלום");
+      setCheckoutError(err.message || "שגיאה בפתיחת הדוח");
+    } finally {
       setIsCheckingOut(false);
     }
   };
+
+  // REAL STRIPE CHECKOUT (re-enable by replacing the mock handler above)
+  //   // Handle Checkout initiation
+  //   const handleCheckout = async () => {
+  //     setIsCheckingOut(true);
+  //     setCheckoutError(null);
+  //
+  //     try {
+  //       const res = await fetch("/api/checkout", {
+  //         method: "POST",
+  //         headers: { "Content-Type": "application/json" },
+  //         body: JSON.stringify({ id }),
+  //       });
+  //
+  //       const json = await res.json();
+  //
+  //       if (!res.ok) {
+  //         throw new Error(json.error || "שגיאה ביצירת קישור לתשלום");
+  //       }
+  //
+  //       if (json.alreadyPaid && json.redirectUrl) {
+  //         window.location.href = json.redirectUrl;
+  //         return;
+  //       }
+  //
+  //       if (json.url) {
+  //         window.location.href = json.url;
+  //       } else {
+  //         throw new Error("לא התקבל קישור תשלום");
+  //       }
+  //     } catch (err: any) {
+  //       console.error(err);
+  //       setCheckoutError(err.message || "שגיאה בפתיחת עמוד התשלום");
+  //       setIsCheckingOut(false);
+  //     }
+  //   };
 
   // Local simulated payment confirmation
   const handleSimulatePaymentConfirm = async () => {
@@ -546,8 +580,14 @@ export default function SummaryClient({ id }: { id: string }) {
                 disabled={isCheckingOut}
                 className="w-full sm:w-auto px-8 py-4 rounded-2xl font-black text-white text-base sm:text-lg bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] transition-all shadow-md shadow-emerald-500/20 flex items-center justify-center gap-2.5 cursor-pointer"
               >
-                <span>{isCheckingOut ? "מעביר לתשלום מאובטח..." : "פתח את הדוח המלא • 20 ₪"}</span>
-                <span>⚡</span>
+                {isCheckingOut ? (
+                  <span className="w-6 h-6 rounded-full border-2 border-white border-t-transparent animate-spin" aria-label="טוען" />
+                ) : (
+                  <>
+                    <span>פתח את הדוח המלא • 20 ₪</span>
+                    <span>⚡</span>
+                  </>
+                )}
               </button>
 
               <div className="mt-3 flex items-center gap-3 text-xs text-slate-500 font-medium">

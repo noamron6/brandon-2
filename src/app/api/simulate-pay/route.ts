@@ -1,10 +1,11 @@
+import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getSummaryRaw, updateSummaryPaid } from "@/lib/db";
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { id, session_id } = body;
+    const { id } = body;
 
     if (!id) {
       return NextResponse.json({ error: "Missing summary id" }, { status: 400 });
@@ -16,7 +17,8 @@ export async function POST(req: NextRequest) {
     }
 
     // Update paid state
-    updateSummaryPaid(id, session_id || summary.stripe_session_id || "simulated_session");
+    // stripe_session_id is UNIQUE, so every mock unlock needs its own value
+    updateSummaryPaid(id, `mock_session_${randomUUID()}`);
 
     return NextResponse.json({
       success: true,

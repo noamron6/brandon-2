@@ -125,6 +125,8 @@ const ChatRoastZodSchema = z.object({
   }),
 });
 
+type ChatRoastContent = z.infer<typeof ChatRoastZodSchema>;
+
 // ─────────────────────────────────────────────
 // JSON CLEANER
 // ─────────────────────────────────────────────
@@ -138,19 +140,19 @@ function cleanAndParseJson(raw: string): any {
 }
 
 // ─────────────────────────────────────────────
-// GEMINI 1.5 FLASH CALLER (REST)
+// GEMINI CALLER (REST)
 // ─────────────────────────────────────────────
 
-async function callGemini(apiKey: string, prompt: string): Promise<any> {
-  const preferredModel = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-  const candidateModels = [preferredModel, "gemini-2.5-flash", "gemini-flash-latest"];
-  const uniqueModels = Array.from(new Set(candidateModels));
+const GEMINI_MAX_ATTEMPTS = 3;
+const GEMINI_RETRY_DELAY_MS = 2000;
 
-  let lastError: Error | null = null;
-  for (const model of uniqueModels) {
+async function callGemini(apiKey: string, prompt: string): Promise<ChatRoastContent> {
+  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.trim()}`;
+
+  for (let attempt = 1; ; attempt++) {
+    let retryable = false;
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.trim()}`;
-
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -172,21 +174,22 @@ async function callGemini(apiKey: string, prompt: string): Promise<any> {
       });
 
       if (!res.ok) {
-        const errText = await res.text();
-        throw new Error(`Gemini (${model}) error (${res.status}): ${errText}`);
+        retryable = res.status === 503;
+        throw new Error(`Gemini (${model}) error (${res.status}): ${await res.text()}`);
       }
 
+      // A truncated or malformed answer is usually fixed by asking again
+      retryable = true;
       const data = await res.json();
       const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!text) throw new Error(`Gemini (${model}) returned empty content`);
-      return cleanAndParseJson(text);
+      return ChatRoastZodSchema.parse(cleanAndParseJson(text));
     } catch (err: any) {
-      console.warn(`[AI Chat Roast] Attempt with ${model} failed:`, err.message || err);
-      lastError = err;
+      console.warn(`[AI Chat Roast] Gemini attempt ${attempt}/${GEMINI_MAX_ATTEMPTS} failed:`, err.message || err);
+      if (!retryable || attempt === GEMINI_MAX_ATTEMPTS) throw err;
+      await new Promise((r) => setTimeout(r, GEMINI_RETRY_DELAY_MS));
     }
   }
-
-  throw lastError || new Error("All Gemini models failed");
 }
 
 // ─────────────────────────────────────────────
@@ -214,101 +217,7 @@ async function callClaude(apiKey: string, prompt: string): Promise<any> {
 }
 
 // ─────────────────────────────────────────────
-// MOCK GENERATOR (Dev / Offline fallback)
-// ─────────────────────────────────────────────
-
-export function generateMockChatRoast(
-  participants: ParticipantStat[],
-  userParticipant?: string,
-  totalMessages?: number,
-  sampleMessages?: ParsedMessage[]
-): ChatRoastReport {
-  const primary = userParticipant || participants[0]?.name || "דני";
-  const secondary =
-    participants.find((p) => p.name !== primary)?.name || participants[1]?.name || "מיכל";
-  const total = totalMessages ?? participants.reduce((s, p) => s + p.count, 0);
-
-  // Filter messages to pick genuine conversational quotes (no system garbage!)
-  const cleanMessages = (sampleMessages || []).filter(
-    (m) =>
-      !isSystemOrGarbageMessage(m.text) &&
-      m.text.length >= 4 &&
-      m.text.length <= 150 &&
-      !m.text.includes("הוצפנו") &&
-      !m.text.includes("מוצפנות") &&
-      !m.text.includes("שיחה קולית")
-  );
-
-  const realQuote1 = cleanMessages.find((m) => m.sender === primary) || cleanMessages[0];
-  const realQuote2 =
-    cleanMessages.find((m) => m.sender === secondary && m !== realQuote1) ||
-    cleanMessages[1] ||
-    cleanMessages[0];
-
-  return {
-    analysis_metadata: {
-      inferred_relationship: "חבורת חברים",
-      grammar_used: "זכר רבים",
-    },
-    free_content: {
-      headline: `חקירת עומק: מה באמת קורה בצ'אט של ${primary} ו-${secondary}?`,
-      opening_intro: `קראתי ${total} הודעות שלכם והמוח שלי מבקש להתפטר. מהשנייה הראשונה שמנתחים את השיחה הזאת ברור שלא מדובר בהתנהלות של אנשים בוגרים, אלא בקומדיית טעויות בלתי נגמרת. ${primary} מוביל את שיאי ההודעות בביטחון עצמי מופרז, בעוד ${secondary} מתמחה בהתעלמות מנומסת ופסיב-אגרסיב דיגיטלי.`,
-      dynamic_analysis: {
-        section_title: `החמ"ל של הקבוצה: תכנון אינסופי של תוכניות שלא קורות`,
-        intro_text: `הדפוס המרכזי שחוזר על עצמו לאורך מאות הודעות הוא פשוט: ${primary} זורק רעיונות מלאי התלהבות, שאר הקבוצה מורחת את הזמן בדיונים עקרים על איפה ומתי, והכל מסתיים באפס מעשים והרבה סינונים. הנה דוגמה חיה מתוך השיחה:`,
-        proof_quotes: [
-          {
-            sender: realQuote1?.sender || primary,
-            context: realQuote1?.time || "באמצע היום",
-            text: realQuote1?.text || "יאללה מה עושים? חייבים לסגור משהו",
-          },
-          {
-            sender: realQuote2?.sender || secondary,
-            context: realQuote2?.time || "כעבור כמה שעות",
-            text: realQuote2?.text || "סבבה תעדכנו מה נסגר",
-          },
-        ],
-        punchline_text: `זהו תמצית הקשר שלכם במשפט אחד: מישהו שורף אנרגיה ומישהו אחר משאיר לעצמו פתח מילוט של 100%.`,
-      },
-      primary_user_profile: {
-        user_name: primary,
-        roast_title: "מנכ״ל משרד הדמיון המודרך ושיאן ההודעות",
-        psychological_analysis: `${primary} לא מסוגל לסבול דממת אלחוט בצ'אט. הוא חייב להיות זה שיוזם, מציע ומציף את הקבוצה בהודעות בכל שעה ביממה, מתוך פחד עמוק להחמיץ משהו (FOMO כרוני). הבעיה היא שברגע שצריך לסגור תאריך או לקחת אחריות, הוא נעלם כאילו לא היה. אדם שמאמין שכתיבת הודעה שווה להוצאה לפועל.`,
-      },
-    },
-    paywall_teasers: [
-      `הפרופיל המלא של ${secondary}: הפסיב-אגרסיב שמאחורי ה-V הכחולים — מה זה באמת אומר עליו`,
-      `דגלים אדומים: 2 דפוסים שגיליתי בצ'אט שלכם שאמורים לשלוח אתכם לטיפול — אבל אתם בטח לא תלכו`,
-      `תחזית 2030: מי יחסום את מי ראשון, ומה יהיה הסיבה הרשמית שאף אחד לא יאמין לה`,
-    ],
-    premium_content: {
-      secondary_user_profile: {
-        user_name: secondary,
-        roast_title: "שר הסינון ומנכ״ל אגף ה-V הכחולים",
-        psychological_analysis: `${secondary} מייצג תופעה מרתקת של שליטה דרך אי-מענה. הוא רואה כל הודעה שניה אחרי שהיא מגיעה, אבל עונה רק כשזה נוח לו בלבד. היכולת שלו לקרוא הצעה, להתעלם ממנה לשש שעות ואז לחזור עם 'אה לא ראיתי' היא פסגת אמנות התירוצים.`,
-      },
-      toxic_traits: [
-        {
-          trait_name: "תסמונת ה-V הכחולים והמענה המתוזמן",
-          explanation: `בקבוצה הזו קיימת הסכמה שבשתיקה: הודעות על נושאים רציניים זוכות לשתיקה של 4 שעות, אבל מספיק שמישהו מזכיר אוכל או שולח סרטון כדי שכולם יגיבו תוך 10 שניות.`,
-        },
-        {
-          trait_name: "תכנון-אובר שמסתיים בביטול",
-          explanation: `רמת ההשקעה בשיחות תכנון היא מגלומנית, אך שיעור הביצוע בפועל עומד על אחוזים בודדים. הקבוצה מתמחה בשיחות של 50 הודעות על מקום ישיבה שמסתיימות ב'טוב נדבר מחר'.`,
-        },
-      ],
-      the_unspoken_truth: `מה שאף אחד לא אומר בצ'אט הזה הוא ש-${primary} מרגיש שהוא היחיד שמחזיק את הקשר, בעוד ש-${secondary} מרגיש שמופעל עליו לחץ מתמיד. שניהם לא מדברים על זה ישירות וממשיכים במשחק הפסיב-אגרסיב הדיגיטלי.`,
-      final_verdict: `בעוד חמש שנים: ${primary} עדיין ישלח הצעות נלהבות בשעות לא שגרתיות, ו-${secondary} עדיין ישים V כחול ויענה למחרת בצהריים. הצ'אט ימשיך להתקיים כארכיון של כוונות טובות שלא מומשו מעולם.`,
-    },
-    stats: {
-      totalMessages: total,
-      participants,
-    },
-  };
-}
-
-// ─────────────────────────────────────────────
-// MAIN GENERATOR (Calls Gemini 1.5 Flash or Claude)
+// MAIN GENERATOR (Calls Gemini or Claude)
 // ─────────────────────────────────────────────
 
 export async function generateChatRoastReport(
@@ -331,21 +240,11 @@ export async function generateChatRoastReport(
       !m.text.includes("שיחה קולית")
   );
 
-  // If no API key configured, use mock
-  if (
-    (!geminiKey || geminiKey.trim() === "" || geminiKey.includes("your-gemini-key")) &&
-    (!anthropicKey || anthropicKey.trim() === "" || anthropicKey.includes("your-anthropic-key"))
-  ) {
-    console.warn(
-      "[AI Chat Roast] No GEMINI_API_KEY or ANTHROPIC_API_KEY found in .env.local! Using mock data generator."
-    );
-    await new Promise((r) => setTimeout(r, 1200));
-    return generateMockChatRoast(
-      participants,
-      userParticipant,
-      totalMessages,
-      filteredMessages
-    );
+  const hasGemini = Boolean(geminiKey?.trim()) && !geminiKey!.includes("your-gemini-key");
+  const hasClaude = Boolean(anthropicKey?.trim()) && !anthropicKey!.includes("your-anthropic-key");
+
+  if (!hasGemini && !hasClaude) {
+    throw new Error("שירות הניתוח לא מוגדר: חסר מפתח GEMINI_API_KEY בקובץ .env.local");
   }
 
   const contextHebrewMap: Record<ChatContext, string> = {
@@ -386,13 +285,12 @@ ${messageSample || "(no sample available)"}
 Generate the JSON now.`;
 
   // Attempt 1: Gemini (if key exists)
-  if (geminiKey && geminiKey.trim() !== "" && !geminiKey.includes("your-gemini-key")) {
+  if (hasGemini) {
     try {
-      console.log("[AI Chat Roast] Calling Google Gemini 1.5 Flash...");
-      const rawJson = await callGemini(geminiKey, userPrompt);
-      const validated = ChatRoastZodSchema.parse(rawJson);
+      console.log("[AI Chat Roast] Calling Google Gemini...");
+      const report = await callGemini(geminiKey!, userPrompt);
       return {
-        ...validated,
+        ...report,
         stats: { totalMessages, participants },
       } as ChatRoastReport;
     } catch (err: any) {
@@ -401,10 +299,10 @@ Generate the JSON now.`;
   }
 
   // Attempt 2: Claude (if key exists)
-  if (anthropicKey && anthropicKey.trim() !== "" && !anthropicKey.includes("your-anthropic-key")) {
+  if (hasClaude) {
     try {
       console.log("[AI Chat Roast] Calling Claude...");
-      const rawJson = await callClaude(anthropicKey, userPrompt);
+      const rawJson = await callClaude(anthropicKey!, userPrompt);
       const validated = ChatRoastZodSchema.parse(rawJson);
       return {
         ...validated,
@@ -415,11 +313,5 @@ Generate the JSON now.`;
     }
   }
 
-  console.warn("[AI Chat Roast] All LLM calls failed. Falling back to mock generator.");
-  return generateMockChatRoast(
-    participants,
-    userParticipant,
-    totalMessages,
-    filteredMessages
-  );
+  throw new Error("שירות הבינה המלאכותית עמוס או לא זמין כרגע, ולא הצלחנו להפיק את הדוח. נסו שוב בעוד כמה דקות.");
 }
