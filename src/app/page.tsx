@@ -1,42 +1,40 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { ChatContext, ChatPlatform } from "@/lib/types";
-
-const FUNNY_LOADING_MESSAGES = [
-  "הבלש JHON פותח את ארכיון ההודעות הסודי...",
-  "מחשב כמה פעמים דני אמר 'חחח' בלי שבאמת צחק...",
-  "מאתר מילים מוזרות למילון הסלנג של הקבוצה...",
-  "סופר הודעות שנמחקו בבהלה...",
-  "מפענח את 'רגע הדרמה' שבו הכל היה חייב לעצור...",
-  "מנסח את ספר החוקים הלא כתובים שלכם...",
-  "מכין את התחזית העתידית לשנת 2035...",
-];
-
-const SAMPLE_CHAT_TEXT = `[12/10/2024, 18:30:15] דני: חברים יקרים, מה עושים היום בערב?
-[12/10/2024, 18:31:02] מיכל: אני גמורה מעייפות מהעבודה, אל תבנו עליי.
-[12/10/2024, 18:31:40] יוסי: שווארמה?
-[12/10/2024, 18:32:10] דני: יוסי רק שווארמה יש לך בראש. בואו נשב בבר נורמלי.
-[12/10/2024, 18:35:22] מיכל: טוב אם זה שווארמה אז אני באה בעצם.
-[12/10/2024, 18:36:00] אלון: 054-9988776 זה המספר של המקום, תזמינו מקום.
-[12/10/2024, 18:36:45] יוסי: מי מזמין מקום לשווארמה יא הזוי? באים, עומדים בתור, לוקחים עמבה.
-[12/10/2024, 18:37:12] דני: מיכל אמרת שאת עייפה לפני שתי דקות בדיוק?!
-[12/10/2024, 18:37:50] מיכל: עייפה לדברים משעממים, לא ללאפה כבש.
-[12/10/2024, 18:40:00] אלון: מי אוסף אותי? אין לי כוח להזיז את האוטו.
-[12/10/2024, 18:41:15] יוסי: [מדבקה של חתול כועס]
-[12/10/2024, 18:42:00] דני: אלון אתה גר 200 מטר משם, תלך ברגל תעשה טובה.
-[12/10/2024, 18:45:10] אלון: טוב עזבו לא משנה, אני מכין טוסט.
-[12/10/2024, 18:46:05] מיכל: הנה הוא מתחיל...
-[12/10/2024, 18:48:30] יוסי: אני כבר פה ויש תור עד צומת גולני. מי שמגיע ראשון מקבל צ'יפס.`;
+import { preprocessChatText } from "@/lib/preprocess";
+import { parseChatHistory, type ParsedMessage } from "@/lib/parser";
+import { extractChatFromZip } from "@/lib/unzip";
+import ScanScreen from "./ScanScreen";
+import LanguageStep, { OTHER_LANGUAGE } from "./LanguageStep";
+import { findPreset, normalizeLanguage } from "@/lib/languages";
+import { errorText, ErrorInfo, uiLanguage } from "@/lib/appStrings";
+import { AppError, apiError, toErrorInfo } from "@/lib/errors";
+import { fillString } from "@/lib/reportStrings";
+import { SAMPLE_CHATS } from "@/lib/sampleChats";
+import { useAppI18n } from "./AppI18n";
+import ExportGuideModal from "./ExportGuideModal";
 
 export default function HomePage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Wizard Steps: 1: Context & Platform -> 2: Upload -> 3: Data Cleansing & Who are you -> 4: Email OTP -> 5: Processing
+  // Wizard Steps: 1: Context & Platform -> 2: Upload -> 3: Data Cleansing & Who are you -> 4: Report language -> 5: Email OTP -> 6: Processing
   const [step, setStep] = useState<number>(1);
+
+  // The site language is the report language. "Other" is a draft until the user continues.
+  const { language, setLanguage, t, dir } = useAppI18n();
+  const [otherPickedAt, setOtherPickedAt] = useState<string | null>(null);
+  const [customDraft, setCustomDraft] = useState("");
+  const pickingOther = otherPickedAt === language;
+  const isCustom = !findPreset(language);
+  const languageChoice = pickingOther || isCustom ? OTHER_LANGUAGE : language;
+  const customLanguage = pickingOther ? customDraft : isCustom ? language : "";
+  const reportLanguage = pickingOther ? customDraft.trim() : language;
+  const forward = dir === "rtl" ? "←" : "→";
+  const back = dir === "rtl" ? "→" : "←";
 
   // Form State
   const [context, setContext] = useState<ChatContext>("friends");
@@ -57,25 +55,18 @@ export default function HomePage() {
   const [otpSent, setOtpSent] = useState<boolean>(false);
   const [otpDelivery, setOtpDelivery] = useState<{
     delivered: boolean;
-    message: string;
+    smtpConfigured: boolean;
     demoCode?: string;
   } | null>(null);
   const [isVerifyingOtp, setIsVerifyingOtp] = useState<boolean>(false);
 
   // General Loading & Error
   const [isLoading, setIsLoading] = useState(false);
-  const [loadingMsgIndex, setLoadingMsgIndex] = useState(0);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [scanMessages, setScanMessages] = useState<ParsedMessage[]>([]);
+  const [reportUrl, setReportUrl] = useState<string | null>(null);
+  const [error, setError] = useState<ErrorInfo | null>(null);
+  const errorMessage = error && errorText(language, error);
   const [showGuideModal, setShowGuideModal] = useState(false);
-
-  // Rotate funny loading messages
-  useEffect(() => {
-    if (!isLoading) return;
-    const interval = setInterval(() => {
-      setLoadingMsgIndex((prev) => (prev + 1) % FUNNY_LOADING_MESSAGES.length);
-    }, 2500);
-    return () => clearInterval(interval);
-  }, [isLoading]);
 
   // Extract participants when raw chat text changes
   const extractParticipantsFromText = (text: string) => {
@@ -102,8 +93,9 @@ export default function HomePage() {
     }
 
     const foundNames = Array.from(namesSet).slice(0, 8);
-    setDetectedNames(foundNames.length > 0 ? foundNames : ["דני", "מיכל", "יוסי", "אלון"]);
-    setUserParticipant(foundNames[0] || "דני");
+    const fallback = SAMPLE_CHATS[uiLanguage(language)].names;
+    setDetectedNames(foundNames.length > 0 ? foundNames : fallback);
+    setUserParticipant(foundNames[0] || fallback[0]);
 
     // Initialize mapping
     const initMap: Record<string, string> = {};
@@ -114,58 +106,69 @@ export default function HomePage() {
   };
 
   const handleFileSelected = async (file: File) => {
-    setErrorMessage(null);
-    if (!file.name.toLowerCase().endsWith(".txt")) {
-      setErrorMessage("יש להעלות קובץ מסוג .txt בלבד (ייצוא צ'אט מוואטסאפ או טלגרם).");
+    setError(null);
+    const MAX_SIZE = 5 * 1024 * 1024;
+    const fileName = file.name.toLowerCase();
+    const isZip = fileName.endsWith(".zip");
+    if (!isZip && !fileName.endsWith(".txt")) {
+      setError({ code: "badFileType" });
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setErrorMessage("גודל הקובץ עולה על 5MB המותרים.");
+
+    let text: string;
+    try {
+      // A zip is opened here in the browser; only the chat text moves on to the server.
+      text = isZip ? await extractChatFromZip(file, MAX_SIZE) : "";
+      if (isZip) file = new File([text], "chat.txt", { type: "text/plain" });
+      if (file.size > MAX_SIZE) throw new AppError("fileTooLarge");
+      if (!isZip) text = await file.text();
+    } catch (err: any) {
+      setError(err instanceof AppError ? toErrorInfo(err) : { code: "fileRead" });
       return;
     }
 
     setSelectedFile(file);
-    const text = await file.text();
     setRawChatText(text);
     extractParticipantsFromText(text);
     setStep(3); // Proceed to Data Cleansing & "Which one is you?"
   };
 
   const handleLoadSample = () => {
-    setErrorMessage(null);
+    setError(null);
     setSelectedFile(null);
-    setRawChatText(SAMPLE_CHAT_TEXT);
-    extractParticipantsFromText(SAMPLE_CHAT_TEXT);
+    const sample = SAMPLE_CHATS[uiLanguage(language)].text;
+    setRawChatText(sample);
+    extractParticipantsFromText(sample);
     setStep(3); // Proceed to participant setup
   };
 
   // Step 4: OTP Send
   const handleSendOtp = async () => {
     if (!email || !email.includes("@")) {
-      setErrorMessage("אנא הזן כתובת אימייל תקינה.");
+      setError({ code: "invalidEmail" });
       return;
     }
-    setErrorMessage(null);
+    setError(null);
     setIsVerifyingOtp(true);
 
     try {
       const res = await fetch("/api/verify-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "send", email }),
+        body: JSON.stringify({ action: "send", email, language }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "שגיאה בשליחת קוד אימות");
+      if (!res.ok) throw apiError(data);
 
       setOtpSent(true);
       setOtpDelivery({
         delivered: Boolean(data.delivered),
-        message: data.message || "קוד אימות נשלח!",
+        smtpConfigured: Boolean(data.smtpConfigured),
         demoCode: data.demoCode,
       });
       setOtpCode(""); // Leave blank so user inputs the code sent to their email
     } catch (err: any) {
-      setErrorMessage(err.message || "שגיאה בשליחת קוד");
+      setError(toErrorInfo(err));
     } finally {
       setIsVerifyingOtp(false);
     }
@@ -174,10 +177,10 @@ export default function HomePage() {
   // Step 4: Verify OTP and Submit for Full AI Analysis
   const handleVerifyOtpAndGenerate = async () => {
     if (!otpCode) {
-      setErrorMessage("אנא הזן את קוד האימות בן 4 הספרות.");
+      setError({ code: "missingCode" });
       return;
     }
-    setErrorMessage(null);
+    setError(null);
     setIsVerifyingOtp(true);
 
     try {
@@ -187,11 +190,19 @@ export default function HomePage() {
         body: JSON.stringify({ action: "verify", email, code: otpCode }),
       });
       const verifyData = await verifyRes.json();
-      if (!verifyRes.ok) throw new Error(verifyData.error || "קוד אימות שגוי");
+      if (!verifyRes.ok) throw apiError(verifyData);
 
       // Validated! Now submit to AI generator
+      // Parsed in the browser exactly as the server does it, so the scanner shows real numbers.
+      try {
+        const { cleanedText } = preprocessChatText(rawChatText);
+        setScanMessages(parseChatHistory(cleanedText, nameMapping, userParticipant).messages);
+      } catch {
+        setScanMessages([]); // The API rejects the same input and reports why.
+      }
+      setReportUrl(null);
       setIsLoading(true);
-      setStep(5); // Show loading state
+      setStep(6); // Show loading state
 
       const formData = new FormData();
       if (selectedFile) {
@@ -203,6 +214,7 @@ export default function HomePage() {
       formData.append("nameMapping", JSON.stringify(nameMapping));
       formData.append("userParticipant", userParticipant);
       formData.append("email", email);
+      formData.append("reportLanguage", reportLanguage);
 
       const response = await fetch("/api/summarize", {
         method: "POST",
@@ -214,24 +226,36 @@ export default function HomePage() {
               nameMapping,
               userParticipant,
               email,
+              reportLanguage,
             }),
         headers: selectedFile ? undefined : { "Content-Type": "application/json" },
       });
 
       const resData = await response.json();
       if (!response.ok) {
-        throw new Error(resData.error || "אירעה שגיאה בעיבוד הצ'אט");
+        throw apiError(resData);
       }
 
-      // Success -> Redirect to Free Teaser Page!
-      window.location.href = `/summary/${resData.id}`;
+      // Success -> the scanner finishes its count, then opens the Free Teaser Page.
+      setReportUrl(`/summary/${resData.id}`);
     } catch (err: any) {
-      setErrorMessage(err.message || "שגיאה בתהליך. אנא נסה שנית.");
+      setError(toErrorInfo(err));
       setIsLoading(false);
-      setStep(4);
+      setStep(5);
     } finally {
       setIsVerifyingOtp(false);
     }
+  };
+
+  const handleLanguageContinue = () => {
+    const normalized = reportLanguage ? normalizeLanguage(reportLanguage) : null;
+    if (!normalized) {
+      setError({ code: "customLanguage" });
+      return;
+    }
+    setError(null);
+    setLanguage(normalized);
+    setStep(5);
   };
 
   return (
@@ -241,37 +265,37 @@ export default function HomePage() {
         <div className="relative group">
           <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-full overflow-hidden border-4 border-sky-600 shadow-xl shadow-sky-500/15 relative bg-white">
             <Image
-              src="/jhon.jpg"
-              alt="JHON Detective"
+              src="/john.jpg"
+              alt="JOHN Detective"
               fill
               className="object-cover group-hover:scale-105 transition-transform duration-300"
               priority
             />
           </div>
           <div className="absolute -bottom-2 right-1/2 translate-x-1/2 bg-amber-400 text-slate-900 font-extrabold text-xs px-3.5 py-1 rounded-full shadow-md border-2 border-white whitespace-nowrap">
-            הבלש JHON • Chat Wrapped 🔍
+            {t.hero.badge} 🔍
           </div>
         </div>
 
         <div className="max-w-2xl flex flex-col gap-2 mt-2">
           <h1 className="text-3xl sm:text-5xl font-black text-slate-900 tracking-tight leading-tight">
-            ה-Chat Wrapped שלכם: דוח חקירה סאטירי קורע! 🕵️‍♂️
+            {t.hero.title} 🕵️‍♂️
           </h1>
           <p className="text-slate-600 text-base sm:text-lg leading-relaxed">
-            העלו את היסטוריית השיחה – והבלש JHON מנתח את הדינמיקה, משרטט פרופיל פסיכולוגי לכל חבר,
-            בונה את מילון הסלנג שלכם ומנבא מה יקרה לכם ב-2035.
+            {t.hero.subtitle}
           </p>
         </div>
 
         {/* Progress Step Indicator */}
-        <div className="flex items-center gap-2 mt-2 bg-white px-4 py-2 rounded-full border border-slate-200 shadow-xs text-xs font-bold text-slate-500">
-          <span className={`px-2 py-0.5 rounded-full ${step >= 1 ? "bg-sky-600 text-white" : "bg-slate-100"}`}>1. הגדרות</span>
-          <span>←</span>
-          <span className={`px-2 py-0.5 rounded-full ${step >= 2 ? "bg-sky-600 text-white" : "bg-slate-100"}`}>2. העלאת צ'אט</span>
-          <span>←</span>
-          <span className={`px-2 py-0.5 rounded-full ${step >= 3 ? "bg-sky-600 text-white" : "bg-slate-100"}`}>3. מי זה מי</span>
-          <span>←</span>
-          <span className={`px-2 py-0.5 rounded-full ${step >= 4 ? "bg-sky-600 text-white" : "bg-slate-100"}`}>4. אימות ודוח</span>
+        <div className="flex flex-wrap justify-center items-center gap-x-2 gap-y-1.5 mt-2 bg-white px-4 py-2 rounded-3xl border border-slate-200 shadow-xs text-xs font-bold text-slate-500">
+          {[t.steps.settings, t.steps.upload, t.steps.who, t.steps.language, t.steps.verify].map((label, i) => (
+            <React.Fragment key={label}>
+              {i > 0 && <span>{forward}</span>}
+              <span className={`px-2 py-0.5 rounded-full ${step >= i + 1 ? "bg-sky-600 text-white" : "bg-slate-100"}`}>
+                {i + 1}. {label}
+              </span>
+            </React.Fragment>
+          ))}
         </div>
       </div>
 
@@ -283,26 +307,26 @@ export default function HomePage() {
           <div className="border-b border-slate-100 pb-4">
             <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
               <span>🎯</span>
-              <span>שלב 1: איזה סוג צ'אט מנתחים היום?</span>
+              <span>{t.context.title}</span>
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              סוג הצ'אט ישפיע ישירות על סגנון העקיצות, הניתוח הפסיכולוגי וההומור של JHON.
+              {t.context.subtitle}
             </p>
           </div>
 
           {/* Context Selection Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[
-              { id: "friends", label: "קבוצת חברים", icon: "🍻", desc: "הברזות, ויכוחי אוכל וסלנג" },
-              { id: "couple", label: "קשר רומנטי", icon: "💑", desc: "מי אוהב יותר, דרמות ומחוות" },
-              { id: "best_friends", label: "חברים הכי טובים", icon: "🤞", desc: "תלות הדדית וסודות לילה" },
-              { id: "family", label: "קבוצה משפחתית", icon: "🏡", desc: "שבת שלום, סטיקרים ומי בא" },
+              { id: "friends", label: t.context.friends, icon: "🍻", desc: t.context.friendsDesc },
+              { id: "couple", label: t.context.couple, icon: "💑", desc: t.context.coupleDesc },
+              { id: "best_friends", label: t.context.bestFriends, icon: "🤞", desc: t.context.bestFriendsDesc },
+              { id: "family", label: t.context.family, icon: "🏡", desc: t.context.familyDesc },
             ].map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setContext(item.id as ChatContext)}
-                className={`p-4 rounded-2xl border text-right flex flex-col gap-1.5 transition-all cursor-pointer ${
+                className={`p-4 rounded-2xl border text-start flex flex-col gap-1.5 transition-all cursor-pointer ${
                   context === item.id
                     ? "border-sky-600 bg-sky-50 shadow-xs ring-2 ring-sky-500/20"
                     : "border-slate-200 hover:border-sky-300 bg-slate-50/40"
@@ -317,13 +341,13 @@ export default function HomePage() {
 
           {/* Platform Selection */}
           <div className="flex flex-col gap-2 pt-2 border-t border-slate-100">
-            <label className="text-xs font-bold text-slate-700">פלטפורמת השיחה:</label>
+            <label className="text-xs font-bold text-slate-700">{t.context.platform}</label>
             <div className="flex flex-wrap gap-2.5">
               {[
                 { id: "whatsapp", label: "WhatsApp", icon: "💬" },
                 { id: "imessage", label: "iMessage", icon: "🍎" },
                 { id: "telegram", label: "Telegram", icon: "✈️" },
-                { id: "other", label: "אחר / קובץ טקסט", icon: "📄" },
+                { id: "other", label: t.context.otherPlatform, icon: "📄" },
               ].map((p) => (
                 <button
                   key={p.id}
@@ -347,8 +371,8 @@ export default function HomePage() {
             onClick={() => setStep(2)}
             className="w-full py-4 rounded-2xl font-bold text-white bg-sky-600 hover:bg-sky-500 active:scale-[0.99] transition-all shadow-md shadow-sky-500/20 cursor-pointer flex items-center justify-center gap-2"
           >
-            <span>המשך להעלאת הקובץ</span>
-            <span>←</span>
+            <span>{t.context.next}</span>
+            <span>{forward}</span>
           </button>
         </div>
       )}
@@ -362,10 +386,10 @@ export default function HomePage() {
             <div>
               <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
                 <span>📁</span>
-                <span>שלב 2: העלאת קובץ הצ'אט</span>
+                <span>{t.upload.title}</span>
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                קובץ .txt מיוצא (ללא מדיה). הטקסט מעובד ולא נשמר בשרת!
+                {t.upload.subtitle}
               </p>
             </div>
 
@@ -376,7 +400,7 @@ export default function HomePage() {
               className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold hover:bg-amber-100 transition-all flex items-center gap-1 cursor-pointer"
             >
               <span>📖</span>
-              <span>איך מייצאים צ'אט?</span>
+              <span>{t.upload.guide}</span>
             </button>
           </div>
 
@@ -402,7 +426,7 @@ export default function HomePage() {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".txt"
+              accept=".txt,.zip,text/plain,application/zip"
               className="hidden"
               onChange={(e) => {
                 if (e.target.files?.[0]) handleFileSelected(e.target.files[0]);
@@ -414,10 +438,10 @@ export default function HomePage() {
             </div>
             <div className="flex flex-col items-center gap-1">
               <span className="font-bold text-slate-800 text-base sm:text-lg">
-                גררו לכאן את קובץ ה-.txt של הצ'אט או לחצו לבחירה
+                {t.upload.drop}
               </span>
               <span className="text-xs text-slate-500">
-                קבצי .txt בלבד • עד 5MB
+                {t.upload.limit}
               </span>
             </div>
           </div>
@@ -429,9 +453,9 @@ export default function HomePage() {
               onClick={handleLoadSample}
               className="text-xs sm:text-sm text-slate-600 hover:text-sky-700 transition-colors flex items-center gap-2 py-1 cursor-pointer"
             >
-              <span>💡 רוצים לבדוק מיד בלי קובץ?</span>
+              <span>💡 {t.upload.sampleQuestion}</span>
               <span className="font-bold text-sky-700 hover:underline">
-                טען צ'אט לדוגמה (קבוצת שווארמה)
+                {t.upload.sample}
               </span>
             </button>
 
@@ -440,7 +464,7 @@ export default function HomePage() {
               onClick={() => setStep(1)}
               className="text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
             >
-              → חזרה להגדרות
+              {back} {t.upload.back}
             </button>
           </div>
 
@@ -461,17 +485,16 @@ export default function HomePage() {
           <div className="border-b border-slate-100 pb-4">
             <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
               <span>🎭</span>
-              <span>שלב 3: מי זה מי בצ'אט?</span>
+              <span>{t.who.title}</span>
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              ודאו שהשמות נכונים וברורים כדי שהדוח ייצא קורע, וסמנו{" "}
-              <strong>איזה מהם זה אתם</strong> כדי שהבלש JHON יפנה אליכם ישירות!
+              {t.who.subtitle}
             </p>
           </div>
 
           <div className="flex flex-col gap-3">
             <label className="text-xs font-bold text-slate-700">
-              משתתפים שזוהו בשיחה (סמנו מי אתם ושנו שמות אם צריך):
+              {t.who.label}
             </label>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -480,15 +503,16 @@ export default function HomePage() {
                 return (
                   <div
                     key={origName}
-                    className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 transition-all ${
+                    onClick={() => setUserParticipant(nameMapping[origName] || origName)}
+                    className={`group p-3.5 rounded-2xl border flex items-center justify-between gap-3 transition-all cursor-pointer ${
                       isSelectedUser
                         ? "border-sky-500 bg-sky-50/60 ring-2 ring-sky-500/20"
-                        : "border-slate-200 bg-white"
+                        : "border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/30 active:bg-sky-50"
                     }`}
                   >
                     <div className="flex-1 flex flex-col gap-1">
                       <span className="text-[11px] text-slate-400 font-mono">
-                        בצ'אט המקורי: {origName.slice(0, 20)}
+                        {fillString(t.who.original, { name: origName.slice(0, 20) })}
                       </span>
                       <input
                         type="text"
@@ -496,23 +520,24 @@ export default function HomePage() {
                         onChange={(e) => {
                           const val = e.target.value;
                           setNameMapping((prev) => ({ ...prev, [origName]: val }));
-                          if (isSelectedUser) setUserParticipant(val);
+                          if (isSelectedUser) setUserParticipant(val || origName);
                         }}
                         className="text-sm font-bold text-slate-800 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200 focus:outline-sky-500"
-                        placeholder="שם לתצוגה"
+                        placeholder={t.who.placeholder}
                       />
                     </div>
 
+                    {/* No onClick of its own: the click bubbles up to the card */}
                     <button
                       type="button"
-                      onClick={() => setUserParticipant(nameMapping[origName] || origName)}
+                      aria-pressed={isSelectedUser}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                         isSelectedUser
                           ? "bg-sky-600 text-white shadow-xs"
-                          : "bg-slate-100 hover:bg-slate-200 text-slate-600"
+                          : "bg-slate-100 group-hover:bg-slate-200 text-slate-600"
                       }`}
                     >
-                      {isSelectedUser ? "✓ זה אני!" : "זה אני?"}
+                      {isSelectedUser ? t.who.isMe : t.who.askMe}
                     </button>
                   </div>
                 );
@@ -526,44 +551,81 @@ export default function HomePage() {
               onClick={() => setStep(2)}
               className="px-4 py-3 rounded-2xl border border-slate-200 font-bold text-slate-600 hover:bg-slate-50 cursor-pointer text-sm"
             >
-              ← החלף קובץ
+              {back} {t.who.changeFile}
             </button>
             <button
               type="button"
               onClick={() => setStep(4)}
               className="flex-1 py-3.5 rounded-2xl font-bold text-white bg-sky-600 hover:bg-sky-500 active:scale-[0.99] transition-all shadow-md shadow-sky-500/20 cursor-pointer text-sm"
             >
-              המשך לשלב האימות והדוח ←
+              {t.who.next} {forward}
             </button>
           </div>
         </div>
       )}
 
       {/* ========================================================================= */}
-      {/* STEP 4: Lead Collection & OTP Verification (PRD Section 3.1) */}
+      {/* STEP 4: Report language */}
       {/* ========================================================================= */}
       {step === 4 && (
+        <LanguageStep
+          choice={languageChoice}
+          custom={customLanguage}
+          error={errorMessage}
+          onChoice={(choice) => {
+            setError(null);
+            if (choice === OTHER_LANGUAGE) {
+              setOtherPickedAt(language);
+            } else {
+              setOtherPickedAt(null);
+              setLanguage(choice);
+            }
+          }}
+          onCustom={(value) => {
+            setCustomDraft(value);
+            setOtherPickedAt(language);
+          }}
+          onBack={() => {
+            setError(null);
+            setStep(3);
+          }}
+          onContinue={handleLanguageContinue}
+        />
+      )}
+
+      {/* ========================================================================= */}
+      {/* STEP 5: Lead Collection & OTP Verification (PRD Section 3.1) */}
+      {/* ========================================================================= */}
+      {step === 5 && (
         <div className="friendly-card p-6 sm:p-8 flex flex-col gap-6 shadow-md border-slate-200 animate-fadeIn max-w-xl mx-auto w-full">
           <div className="text-center border-b border-slate-100 pb-4">
             <div className="w-12 h-12 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center text-2xl mx-auto mb-2">
               ✉️
             </div>
             <h2 className="text-xl font-bold text-slate-900">
-              שלב 4: לאן לשלוח את הדוח הסודי?
+              {t.otp.title}
             </h2>
             <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-              הזן את האימייל שלך לקבלת קישור אישי מאובטח לדוח החקירה.
+              {t.otp.subtitle}
             </p>
           </div>
 
           <div className="flex flex-col gap-4">
+            <button
+              type="button"
+              onClick={() => setStep(4)}
+              className="self-center text-xs font-bold text-sky-700 hover:underline cursor-pointer"
+            >
+              🌐 {fillString(t.otp.reportLanguage, { language: findPreset(language)?.native ?? language })}
+            </button>
             <div>
               <label className="text-xs font-bold text-slate-700 block mb-1">
-                כתובת האימייל שלך:
+                {t.otp.emailLabel}
               </label>
               <div className="flex gap-2">
                 <input
                   type="email"
+                  dir="ltr"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="yourname@gmail.com"
@@ -577,7 +639,7 @@ export default function HomePage() {
                     disabled={isVerifyingOtp}
                     className="px-4 py-2.5 rounded-xl bg-slate-900 text-white font-bold text-xs hover:bg-slate-800 transition-all cursor-pointer whitespace-nowrap"
                   >
-                    {isVerifyingOtp ? "שולח..." : "שלח קוד"}
+                    {isVerifyingOtp ? t.otp.sending : t.otp.send}
                   </button>
                 )}
               </div>
@@ -589,9 +651,9 @@ export default function HomePage() {
                   <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium flex items-start gap-2.5">
                     <span className="text-xl">✉️</span>
                     <div className="flex flex-col gap-0.5">
-                      <strong className="text-emerald-950 font-bold">הודעת מייל אמיתית נשלחה בהצלחה!</strong>
+                      <strong className="text-emerald-950 font-bold">{t.otp.sentTitle}</strong>
                       <p className="text-emerald-800 leading-relaxed">
-                        קוד אימות בן 4 ספרות נשלח לכתובת <strong>{email}</strong>. אנא בדקו בתיבת הדואר הנכנס (Inbox) או בספאם והזינו את הקוד כאן.
+                        {fillString(t.otp.sentText, { email })}
                       </p>
                     </div>
                   </div>
@@ -600,9 +662,11 @@ export default function HomePage() {
                     <div className="flex items-start gap-2">
                       <span className="text-lg">💡</span>
                       <div>
-                        <strong>סביבת פיתוח מקומית (טרם הוגדרו פרטי SMTP ב-.env.local):</strong>
+                        <strong>{t.otp.devTitle}</strong>
                         <p className="mt-0.5 text-amber-800">
-                          {otpDelivery?.message}
+                          {fillString(otpDelivery?.smtpConfigured ? t.otp.devFailed : t.otp.devNoSmtp, {
+                            code: otpDelivery?.demoCode ?? "",
+                          })}
                         </p>
                       </div>
                     </div>
@@ -612,7 +676,7 @@ export default function HomePage() {
                         onClick={() => setOtpCode(otpDelivery.demoCode!)}
                         className="px-3 py-1.5 bg-amber-200 hover:bg-amber-300 text-amber-950 font-bold rounded-xl text-xs whitespace-nowrap cursor-pointer transition-colors shadow-2xs"
                       >
-                        הזן קוד ({otpDelivery.demoCode})
+                        {fillString(t.otp.fill, { code: otpDelivery.demoCode })}
                       </button>
                     )}
                   </div>
@@ -620,7 +684,7 @@ export default function HomePage() {
 
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-sky-900">
-                    הזינו את קוד האימות (OTP):
+                    {t.otp.codeLabel}
                   </label>
                   <button
                     type="button"
@@ -628,12 +692,14 @@ export default function HomePage() {
                     disabled={isVerifyingOtp}
                     className="text-xs text-sky-700 hover:text-sky-900 hover:underline font-bold cursor-pointer"
                   >
-                    שלח קוד שוב ↺
+                    {t.otp.resend} ↺
                   </button>
                 </div>
 
                 <input
                   type="text"
+                  dir="ltr"
+                  inputMode="numeric"
                   maxLength={6}
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value)}
@@ -655,94 +721,35 @@ export default function HomePage() {
               disabled={isVerifyingOtp}
               className="w-full py-4 rounded-2xl font-bold text-white bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] transition-all shadow-md shadow-emerald-500/20 cursor-pointer flex items-center justify-center gap-2 text-base"
             >
-              <span>{otpSent ? "אמת קוד והפק את ה-Chat Wrapped! 🚀" : "שלח קוד אימות והמשך ←"}</span>
+              <span>{otpSent ? t.otp.verify : `${t.otp.sendAndContinue} ${forward}`}</span>
             </button>
           </div>
         </div>
       )}
 
       {/* ========================================================================= */}
-      {/* STEP 5: Loading State with Humorous Messages (PRD Section 3.1 & 5) */}
+      {/* STEP 6: Live chat scanner while the AI works (PRD Section 3.1 & 5) */}
       {/* ========================================================================= */}
       {isLoading && (
-        <div className="friendly-card p-10 flex flex-col items-center justify-center gap-6 text-center shadow-lg border-sky-300 animate-fadeIn">
-          <div className="relative w-24 h-24">
-            <div className="absolute inset-0 rounded-full border-4 border-slate-200" />
-            <div className="absolute inset-0 rounded-full border-4 border-sky-600 border-t-transparent animate-spin" />
-            <div className="absolute inset-0 flex items-center justify-center text-3xl">
-              🔍
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-2 max-w-md">
-            <h2 className="text-2xl font-black text-slate-900">
-              הבלש JHON חוקר את השיחה...
-            </h2>
-            <p className="text-sky-700 text-base min-h-[3rem] flex items-center justify-center font-bold transition-all duration-300">
-              "{FUNNY_LOADING_MESSAGES[loadingMsgIndex]}"
-            </p>
-            <span className="text-xs text-slate-500">
-              מנתח התפלגות הודעות, סלנג, שיאי דרמה ונבואות לעשור הבא...
-            </span>
-          </div>
-        </div>
+        <ScanScreen
+          messages={scanMessages}
+          primarySender={userParticipant}
+          done={reportUrl !== null}
+          onComplete={() => reportUrl && router.push(reportUrl)}
+        />
       )}
 
       {/* ========================================================================= */}
       {/* EXPORT GUIDE MODAL (PRD Section 3.1) */}
       {/* ========================================================================= */}
       {showGuideModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="friendly-card p-6 sm:p-8 max-w-lg w-full flex flex-col gap-5 shadow-2xl relative">
-            <button
-              type="button"
-              onClick={() => setShowGuideModal(false)}
-              className="absolute top-4 left-4 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 font-bold cursor-pointer"
-            >
-              ✕
-            </button>
-
-            <div className="text-right">
-              <h3 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-                <span>📱</span>
-                <span>מדריך קצר: איך לייצא צ'אט מוואטסאפ?</span>
-              </h3>
-              <p className="text-xs text-slate-500 mt-1">
-                תוך 10 שניות מקבלים קובץ .txt מוכן להעלאה
-              </p>
-            </div>
-
-            <div className="flex flex-col gap-4 text-xs sm:text-sm text-slate-700">
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                <strong className="text-sky-900 block font-bold mb-1">באייפון (iPhone):</strong>
-                <ol className="list-decimal list-inside space-y-1 text-slate-600">
-                  <li>כנסו לצ'אט הרצוי ולחצו על שם איש הקשר / שם הקבוצה למעלה.</li>
-                  <li>גללו מטה ובחרו <strong>"ייצוא צ'אט" (Export Chat)</strong>.</li>
-                  <li>בחרו <strong>"ללא מדיה" (Without Media)</strong>.</li>
-                  <li>שמרו את הקובץ במכשיר או שלחו אותו לעצמכם והעלו לכאן.</li>
-                </ol>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                <strong className="text-sky-900 block font-bold mb-1">באנדרואיד (Android):</strong>
-                <ol className="list-decimal list-inside space-y-1 text-slate-600">
-                  <li>כנסו לצ'אט ולחצו על <strong>שלוש הנקודות</strong> בצד העליון.</li>
-                  <li>בחרו <strong>עוד (More) &gt; ייצוא צ'אט (Export Chat)</strong>.</li>
-                  <li>בחרו <strong>"ללא מדיה"</strong>.</li>
-                  <li>העלו את קובץ ה-.txt לכאן.</li>
-                </ol>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowGuideModal(false)}
-              className="w-full py-3 rounded-xl bg-sky-600 text-white font-bold hover:bg-sky-500 transition-all cursor-pointer text-sm"
-            >
-              הבנתי, בואו נמשיך!
-            </button>
-          </div>
-        </div>
+        <ExportGuideModal
+          onClose={() => setShowGuideModal(false)}
+          onUpload={() => {
+            setShowGuideModal(false);
+            fileInputRef.current?.click();
+          }}
+        />
       )}
     </div>
   );

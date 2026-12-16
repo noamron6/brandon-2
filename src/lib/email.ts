@@ -1,4 +1,6 @@
 import nodemailer from "nodemailer";
+import { getAppStrings, uiLanguage } from "./appStrings";
+import { fillString } from "./reportStrings";
 
 export interface SendOtpResult {
   success: boolean;
@@ -21,15 +23,18 @@ export function isSmtpConfigured(): boolean {
  * Sends a real OTP verification email using Nodemailer.
  * Falls back gracefully with informative details if SMTP is not set up.
  */
-export async function sendOtpEmail(toEmail: string, code: string): Promise<SendOtpResult> {
+export async function sendOtpEmail(toEmail: string, code: string, language: string): Promise<SendOtpResult> {
   const cleanEmail = toEmail.trim().toLowerCase();
+  const t = getAppStrings(language).email;
+  const lang = uiLanguage(language);
+  const dir = lang === "he" ? "rtl" : "ltr";
 
   const host = process.env.SMTP_HOST || (process.env.GMAIL_USER ? "smtp.gmail.com" : "");
   const port = parseInt(process.env.SMTP_PORT || (host === "smtp.gmail.com" ? "465" : "587"), 10);
   const secure = process.env.SMTP_SECURE === "true" || port === 465;
   const user = process.env.SMTP_USER || process.env.GMAIL_USER;
   const pass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD;
-  const from = process.env.SMTP_FROM || `"הבלש JHON 🕵️‍♂️" <${user || "support@chatwrapped.co.il"}>`;
+  const from = process.env.SMTP_FROM || `"${t.sender} 🕵️‍♂️" <${user || "support@chatwrapped.co.il"}>`;
 
   if (!user || !pass || !host) {
     console.warn("[Email OTP] SMTP credentials not fully configured in environment. Skipping network send.");
@@ -53,12 +58,12 @@ export async function sendOtpEmail(toEmail: string, code: string): Promise<SendO
 
     const htmlContent = `
 <!DOCTYPE html>
-<html dir="rtl" lang="he">
+<html dir="${dir}" lang="${lang}">
 <head>
   <meta charset="utf-8">
-  <title>קוד אימות לדוח ה-Chat Wrapped</title>
+  <title>${t.heading}</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 20px; color: #1e293b; direction: rtl; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 20px; color: #1e293b; direction: ${dir}; }
     .container { max-width: 520px; margin: 0 auto; background: #ffffff; border-radius: 20px; padding: 32px; border: 1px solid #e2e8f0; box-shadow: 0 4px 20px rgba(0,0,0,0.06); text-align: center; }
     .badge { display: inline-block; background-color: #0284c7; color: #ffffff; font-weight: bold; font-size: 14px; padding: 6px 14px; border-radius: 9999px; margin-bottom: 16px; }
     h1 { font-size: 22px; color: #0f172a; margin: 0 0 12px 0; font-weight: 800; }
@@ -69,29 +74,29 @@ export async function sendOtpEmail(toEmail: string, code: string): Promise<SendO
 </head>
 <body>
   <div class="container">
-    <div class="badge">🕵️‍♂️ חקירת הבלש JHON הושלמה!</div>
-    <h1>קוד האימות שלך לדוח ה-Chat Wrapped</h1>
-    <p>הבלש JHON סיים לרחרח בהיסטוריית השיחה שלכם, למפות את הקליקות, לפצח את הסלנג ולחבר את הדו"ח הסאטירי המלא.</p>
+    <div class="badge">🕵️‍♂️ ${t.badge}</div>
+    <h1>${t.heading}</h1>
+    <p>${t.intro}</p>
     
-    <div>הקוד שלך לכניסה:</div>
+    <div>${t.codeLabel}</div>
     <div class="code-box">${code}</div>
 
-    <p>הקוד תקף ל-10 הדקות הקרובות. אם לא ביקשתם ניתוח לשיחה, ניתן להתעלם ממייל זה בבטחה.</p>
+    <p>${t.validity}</p>
     
     <div class="footer">
-      Chat Wrapped • הבלש JHON חוקר אתכם בחיוך 😉
+      ${t.footer}
     </div>
   </div>
 </body>
 </html>
     `;
 
-    const textContent = `קוד האימות שלך לדוח ה-Chat Wrapped מאת הבלש JHON הוא: ${code}\nהקוד תקף ל-10 דקות.`;
+    const textContent = `${fillString(t.subject, { code })}\n${t.validity}`;
 
     await transporter.sendMail({
       from,
       to: cleanEmail,
-      subject: `🕵️‍♂️ קוד האימות שלך ל-Chat Wrapped: ${code}`,
+      subject: `🕵️‍♂️ ${fillString(t.subject, { code })}`,
       text: textContent,
       html: htmlContent,
     });

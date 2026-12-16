@@ -21,29 +21,47 @@ import {
 import {
   ChapterHeader,
   Cliffhanger,
-  LockedDossier,
   NextChapterButton,
   SecondProfileLock,
   UnlockCta,
 } from "./PrePaywall";
+import ShareReport from "./ShareReport";
+import { buildShareTitle, fillString, getUiStrings } from "@/lib/reportStrings";
+import { DEFAULT_LANGUAGE, directionFor, findPreset } from "@/lib/languages";
+import { ReportI18nProvider } from "./ReportI18n";
+import LanguageSwitcher from "./LanguageSwitcher";
+import { useAppI18n } from "../../AppI18n";
+import { errorText, ErrorInfo } from "@/lib/appStrings";
+import { apiError, toErrorInfo } from "@/lib/errors";
+
+/** A typed language's tag comes from the model, so check it before handing it to Intl. */
+function safeLocale(tag?: string): string {
+  try {
+    return (tag && Intl.getCanonicalLocales(tag)[0]) || "en-GB";
+  } catch {
+    return "en-GB";
+  }
+}
 
 export default function SummaryClient({ id }: { id: string }) {
   const searchParams = useSearchParams();
+  const app = useAppI18n();
+  const { setLanguage, registerReportSwitcher } = app;
 
   const urlToken = searchParams.get("token");
   const urlSessionId = searchParams.get("session_id");
   const isCanceled = searchParams.get("canceled");
   const isSimulatedPayment = searchParams.get("simulate_payment");
+  const urlLang = searchParams.get("lang");
 
   const [data, setData] = useState<TeaserResponseData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ErrorInfo | null>(null);
 
   const [isCheckingOut, setIsCheckingOut] = useState(false);
-  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [checkoutError, setCheckoutError] = useState<ErrorInfo | null>(null);
 
   const [isVerifyingPayment, setIsVerifyingPayment] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
 
   // Free readers unlock the story one chapter at a time; a canceled checkout returns to the end
   const [chapter, setChapter] = useState(isCanceled ? 3 : 1);
@@ -55,7 +73,7 @@ export default function SummaryClient({ id }: { id: string }) {
   };
 
   // Fetch summary data
-  const fetchSummary = async (showLoading = true) => {
+  const fetchSummary = async (showLoading = true, lang = urlLang) => {
     if (showLoading) setLoading(true);
     try {
       let endpoint = `/api/summary/${id}`;
@@ -66,6 +84,7 @@ export default function SummaryClient({ id }: { id: string }) {
       } else if (urlSessionId) {
         queryParams.set("session_id", urlSessionId);
       }
+      if (lang) queryParams.set("lang", lang);
 
       if (queryParams.toString()) {
         endpoint += `?${queryParams.toString()}`;
@@ -75,7 +94,7 @@ export default function SummaryClient({ id }: { id: string }) {
       const json = await res.json();
 
       if (!res.ok) {
-        throw new Error(json.error || "שגיאה בטעינת הנתונים");
+        throw apiError(json);
       }
 
       setData(json);
@@ -86,7 +105,7 @@ export default function SummaryClient({ id }: { id: string }) {
         setIsVerifyingPayment(false);
       }
     } catch (err: any) {
-      setError(err.message || "שגיאה בטעינת הדוח");
+      setError(toErrorInfo(err));
     } finally {
       if (showLoading) setLoading(false);
     }
@@ -95,6 +114,33 @@ export default function SummaryClient({ id }: { id: string }) {
   useEffect(() => {
     fetchSummary(true);
   }, [id, urlToken, urlSessionId]);
+
+  // Translate (cached on the server), then show it without resetting the reader's place
+  const switchLanguage = async (next: string) => {
+    const res = await fetch(`/api/summary/${id}/translate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language: next }),
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(errorText(app.language, toErrorInfo(apiError(json))));
+    await fetchSummary(false, json.language);
+    setLanguage(json.language);
+    const url = new URL(window.location.href);
+    url.searchParams.set("lang", json.language);
+    window.history.replaceState(null, "", url);
+  };
+
+  // The site follows the language of the report on screen, without overwriting the saved preference
+  useEffect(() => {
+    if (data?.language) setLanguage(data.language, { persist: false });
+  }, [data?.language, setLanguage]);
+
+  // ...and the header switcher translates the report, not only the site around it
+  const translatable = Boolean(data?.language && data.free_content);
+  useEffect(() => {
+    if (translatable) return registerReportSwitcher(switchLanguage);
+  });
 
   // Polling every 3 seconds if returning with session_id
   useEffect(() => {
@@ -105,7 +151,13 @@ export default function SummaryClient({ id }: { id: string }) {
     }, 3000);
 
     return () => clearInterval(interval);
-  }, [isVerifyingPayment, data?.paid]);
+  }, [isVerifyingPayment, data?.paid, urlLang]);
+
+  // Everything inside the report follows its language and direction
+  const language = data?.language || DEFAULT_LANGUAGE;
+  const t = getUiStrings(language, data?.ui);
+  const dir = directionFor(language, data?.free_content?.opening_intro);
+  const locale = findPreset(language)?.locale || safeLocale(data?.ui?.locale);
 
   // MOCK PAYMENT MODE: unlocks the report without charging
   const handleCheckout = async () => {
@@ -123,19 +175,20 @@ export default function SummaryClient({ id }: { id: string }) {
       ]);
       const json = await res.json();
       if (!res.ok || !json.token) {
-        throw new Error(json.error || "שגיאה בפתיחת הדוח");
+        throw apiError(json);
       }
 
-      const fullRes = await fetch(`/api/summary/${id}?token=${json.token}`);
+      const langQuery = data?.language ? `&lang=${encodeURIComponent(data.language)}` : "";
+      const fullRes = await fetch(`/api/summary/${id}?token=${json.token}${langQuery}`);
       const full = await fullRes.json();
       if (!fullRes.ok) {
-        throw new Error(full.error || "שגיאה בטעינת הדוח המלא");
+        throw apiError(full);
       }
       setData(full);
       setTimeout(() => document.getElementById("premium")?.scrollIntoView({ behavior: "smooth" }), 60);
     } catch (err: any) {
       console.error(err);
-      setCheckoutError(err.message || "שגיאה בפתיחת הדוח");
+      setCheckoutError(toErrorInfo(err));
     } finally {
       setIsCheckingOut(false);
     }
@@ -192,7 +245,7 @@ export default function SummaryClient({ id }: { id: string }) {
 
       const json = await res.json();
       if (json.success && json.token) {
-        window.location.href = `/summary/${id}?token=${json.token}`;
+        window.location.href = `/summary/${id}?token=${json.token}${urlLang ? `&lang=${encodeURIComponent(urlLang)}` : ""}`;
       } else {
         await fetchSummary(false);
       }
@@ -203,18 +256,11 @@ export default function SummaryClient({ id }: { id: string }) {
     }
   };
 
-  const handleCopyLink = () => {
-    const fullUrl = window.location.href;
-    navigator.clipboard.writeText(fullUrl);
-    setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 3000);
-  };
-
   if (loading) {
     return (
       <div className="max-w-3xl mx-auto px-4 py-20 flex flex-col items-center justify-center gap-4 text-center">
         <div className="w-12 h-12 rounded-full border-4 border-sky-600 border-t-transparent animate-spin" />
-        <p className="text-slate-600 font-medium">טוען את דוח החקירה של הבלש...</p>
+        <p className="text-slate-600 font-medium">{app.t.report.loading}</p>
       </div>
     );
   }
@@ -225,13 +271,15 @@ export default function SummaryClient({ id }: { id: string }) {
         <div className="w-16 h-16 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center text-3xl">
           ⚠️
         </div>
-        <h2 className="text-2xl font-bold text-slate-900">לא ניתן להציג את הדוח</h2>
-        <p className="text-slate-600 text-sm max-w-md">{error || "הדוח המבוקש אינו קיים או שפג תוקפו."}</p>
+        <h2 className="text-2xl font-bold text-slate-900">{app.t.report.unavailable}</h2>
+        <p className="text-slate-600 text-sm max-w-md">
+          {errorText(app.language, error || { code: "reportNotFound" })}
+        </p>
         <Link
           href="/"
           className="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm transition-all"
         >
-          חזרה לדף הבית
+          {app.t.report.home}
         </Link>
       </div>
     );
@@ -246,10 +294,10 @@ export default function SummaryClient({ id }: { id: string }) {
   if (!freeContent) {
     return (
       <div className="max-w-2xl mx-auto px-4 py-16 text-center flex flex-col items-center gap-6">
-        <h2 className="text-2xl font-bold text-slate-900">הדוח הזה אינו שלם</h2>
-        <p className="text-slate-600 text-sm max-w-md">לא נמצא תוכן ניתוח שמור עבור הדוח. נסו לנתח את הצ'אט מחדש.</p>
+        <h2 className="text-2xl font-bold text-slate-900">{app.t.report.incompleteTitle}</h2>
+        <p className="text-slate-600 text-sm max-w-md">{app.t.report.incompleteText}</p>
         <Link href="/" className="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">
-          חזרה לדף הבית
+          {app.t.report.home}
         </Link>
       </div>
     );
@@ -258,27 +306,37 @@ export default function SummaryClient({ id }: { id: string }) {
   // Paid reports show everything at once
   const reached = (n: number) => isFullPaid || chapter >= n;
   const lockedPreview = data.locked_preview;
+  const shareTitle = buildShareTitle(
+    stats?.participants.map((p) => p.name) || [],
+    freeContent.headline || data.title,
+    t
+  );
 
   return (
-    <div className="max-w-3xl mx-auto px-3 sm:px-4 py-8 sm:py-12 flex flex-col gap-8 pb-24">
+    <ReportI18nProvider value={{ t, locale, dir }}>
+    <div
+      dir={dir}
+      lang={locale}
+      className={`w-full max-w-3xl mx-auto px-3 sm:px-4 pt-8 sm:pt-12 flex flex-col gap-8 text-start ${!isFullPaid && reached(3) ? "pb-12" : "pb-24"}`}
+    >
       {/* Top Bar: Analyze Another Chat */}
       <div className="flex items-center justify-between border-b border-slate-200 pb-3">
         <Link
           href="/"
           className="text-xs sm:text-sm font-bold text-sky-700 hover:text-sky-900 flex items-center gap-1.5 transition-colors"
         >
-          <span>←</span>
-          <span>נתח צ'אט נוסף</span>
+          <span>{dir === "rtl" ? "←" : "→"}</span>
+          <span>{t.analyzeAnother}</span>
         </Link>
 
         {isFullPaid ? (
           <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 font-bold text-xs flex items-center gap-1">
             <span>✓</span>
-            <span>דוח פרימיום מלא פתוח</span>
+            <span>{t.fullReportOpen}</span>
           </span>
         ) : (
           <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-800 font-bold text-xs">
-            🔒 תצוגה מקדימה חינמית
+            🔒 {t.freePreview}
           </span>
         )}
       </div>
@@ -287,7 +345,7 @@ export default function SummaryClient({ id }: { id: string }) {
       {isCanceled && (
         <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm flex items-center gap-2">
           <span>ℹ️</span>
-          <span>תהליך התשלום בוטל. ניתן לפתוח את הדוח המלא בכל עת.</span>
+          <span>{t.paymentCanceled}</span>
         </div>
       )}
 
@@ -297,7 +355,7 @@ export default function SummaryClient({ id }: { id: string }) {
           <div className="flex items-center gap-3">
             <div className="w-5 h-5 rounded-full border-2 border-sky-600 border-t-transparent animate-spin" />
             <div className="text-sm font-medium">
-              מאמתים את התשלום שלך... הדף יתרענן ברגע שהאימות יושלם.
+              {t.verifyingPayment}
             </div>
           </div>
           <button
@@ -305,7 +363,7 @@ export default function SummaryClient({ id }: { id: string }) {
             onClick={handleSimulatePaymentConfirm}
             className="px-3.5 py-1.5 rounded-xl bg-sky-600 text-white font-bold text-xs hover:bg-sky-500 transition-all cursor-pointer whitespace-nowrap"
           >
-            אמת תשלום מיד (בדיקה מקומית)
+            {t.verifyNow}
           </button>
         </div>
       )}
@@ -314,8 +372,8 @@ export default function SummaryClient({ id }: { id: string }) {
       {isSimulatedPayment && !isFullPaid && (
         <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs sm:text-sm">
           <div>
-            <strong>סביבת בדיקה מהירה: </strong>
-            לחצו לפתיחת כל פרקי הדוח המלא בסימולציה מיידית.
+            <strong>{t.devTitle} </strong>
+            {t.devText}
           </div>
           <button
             type="button"
@@ -323,10 +381,12 @@ export default function SummaryClient({ id }: { id: string }) {
             disabled={isCheckingOut}
             className="px-4 py-2 rounded-xl bg-amber-500 text-slate-900 font-bold hover:bg-amber-400 transition-all whitespace-nowrap cursor-pointer shadow-xs"
           >
-            {isCheckingOut ? "מעבד..." : "השלם בדיקת תשלום (20 ₪)"}
+            {isCheckingOut ? t.processing : t.devButton}
           </button>
         </div>
       )}
+
+      {data.language && <LanguageSwitcher language={language} onSwitch={switchLanguage} />}
 
       {/* ========================================================================= */}
       {/* 1. MAIN HEADLINE & INTRO */}
@@ -335,12 +395,12 @@ export default function SummaryClient({ id }: { id: string }) {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 text-xs text-slate-500">
           <div className="flex items-center gap-2.5">
             <div className="relative w-9 h-9 rounded-full overflow-hidden border-2 border-sky-600 bg-white">
-              <Image src="/jhon.jpg" alt="JHON Detective" fill className="object-cover" />
+              <Image src="/john.jpg" alt="JOHN Detective" fill className="object-cover" />
             </div>
             <div className="flex flex-col">
-              <span className="font-extrabold text-slate-900 text-xs">דוח חקירה מאת הבלש JHON 🔍</span>
+              <span className="font-extrabold text-slate-900 text-xs">{t.reportBy} 🔍</span>
               <span className="text-[10px] text-slate-400">
-                {new Date(data.created_at).toLocaleDateString("he-IL", {
+                {new Date(data.created_at).toLocaleDateString(locale, {
                   year: "numeric",
                   month: "long",
                   day: "numeric",
@@ -352,11 +412,12 @@ export default function SummaryClient({ id }: { id: string }) {
           <div className="flex items-center gap-2">
             {data.analysis_metadata && (
               <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-bold text-[11px] border border-slate-200">
-                🎯 {data.analysis_metadata.inferred_relationship} ({data.analysis_metadata.grammar_used})
+                🎯 {data.analysis_metadata.inferred_relationship}
+                {language === "he" && ` (${data.analysis_metadata.grammar_used})`}
               </span>
             )}
             <span className="px-2.5 py-1 rounded-full bg-sky-50 text-sky-800 font-bold text-xs border border-sky-100">
-              Chat Roast רשמי
+              {t.officialRoast}
             </span>
           </div>
         </div>
@@ -380,15 +441,15 @@ export default function SummaryClient({ id }: { id: string }) {
         {/* ========================================================================= */}
         <div id="chapter-1" className="scroll-mt-24" />
         {!isFullPaid && (
-          <ChapterHeader chapter={1} title="קודם כל, העובדות" sub="בלי פרשנויות. רק מה שהטלפון שלכם כבר יודע." />
+          <ChapterHeader chapter={1} title={t.chapter1Title} sub={t.chapter1Sub} />
         )}
         {data.metrics ? (
           <>
             <div className="flex items-center justify-between gap-2 pt-2">
-              <h2 className="text-xl sm:text-2xl font-black text-slate-900">המספרים לא משקרים 📊</h2>
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900">{t.numbersTitle} 📊</h2>
               {stats && (
                 <span className="text-xs font-bold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-full border border-sky-200">
-                  סה״כ {stats.totalMessages.toLocaleString("he-IL")} הודעות נבדקו
+                  {fillString(t.messagesChecked, { count: stats.totalMessages.toLocaleString(locale) })}
                 </span>
               )}
             </div>
@@ -398,7 +459,7 @@ export default function SummaryClient({ id }: { id: string }) {
           stats &&
           stats.participants.length > 0 && (
             <div className="mt-2 p-5 rounded-2xl bg-slate-900 text-white flex flex-col gap-3">
-              <h3 className="font-black text-sm sm:text-base">📊 מי חופר יותר? ({stats.totalMessages} הודעות)</h3>
+              <h3 className="font-black text-sm sm:text-base">📊 {fillString(t.whoChats, { count: stats.totalMessages })}</h3>
               {stats.participants.map((p) => (
                 <div key={p.name} className="flex flex-col gap-1">
                   <div className="flex justify-between text-xs font-bold">
@@ -421,8 +482,8 @@ export default function SummaryClient({ id }: { id: string }) {
         {/* ========================================================================= */}
         {!reached(2) && (
           <NextChapterButton
-            hook="אלה רק המספרים. עוד לא דיברנו על מה שכתבתם."
-            label="תראה לי את ההוכחות"
+            hook={t.next1Hook}
+            label={t.next1Label}
             onClick={() => goToChapter(2)}
           />
         )}
@@ -430,7 +491,7 @@ export default function SummaryClient({ id }: { id: string }) {
         {reached(2) && (
         <div id="chapter-2" className="scroll-mt-24 flex flex-col gap-6 mt-2">
           {!isFullPaid && (
-            <ChapterHeader chapter={2} title="עכשיו, המילים שלכם" sub="ציטוטים אמיתיים. אין לאן לברוח." />
+            <ChapterHeader chapter={2} title={t.chapter2Title} sub={t.chapter2Sub} />
           )}
           {/* Group Story & Dynamic Analysis Card */}
           <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 text-white flex flex-col gap-4 shadow-lg">
@@ -438,11 +499,11 @@ export default function SummaryClient({ id }: { id: string }) {
               <div className="flex items-center gap-2">
                 <span className="text-xl">📖</span>
                 <h3 className="font-black text-base sm:text-lg text-white">
-                  הסיפור על הקבוצה: {freeContent.dynamic_analysis.section_title}
+                  {t.groupStory} {freeContent.dynamic_analysis.section_title}
                 </h3>
               </div>
               <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold text-xs border border-emerald-500/30">
-                טעימה חינמית ✓
+                {t.freeTaste} ✓
               </span>
             </div>
 
@@ -455,7 +516,7 @@ export default function SummaryClient({ id }: { id: string }) {
               freeContent.dynamic_analysis.proof_quotes.length > 0 && (
                 <div className="flex flex-col gap-2.5 my-1">
                   <span className="text-[11px] font-bold text-slate-400">
-                    הוכחות מהשטח (ציטוטים אמיתיים שנשלחו בצ'אט):
+                    {t.proofLabel}
                   </span>
                   <div className="flex flex-col gap-2">
                     {freeContent.dynamic_analysis.proof_quotes.map((q, qIdx) => (
@@ -474,8 +535,8 @@ export default function SummaryClient({ id }: { id: string }) {
 
           {!reached(3) && (
             <NextChapterButton
-              hook="יש מישהו אחד שאחראי לרוב הבלגן הזה. מוכנים לשמוע מי?"
-              label="תחשוף את החשוד המרכזי"
+              hook={t.next2Hook}
+              label={t.next2Label}
               onClick={() => goToChapter(3)}
             />
           )}
@@ -485,7 +546,7 @@ export default function SummaryClient({ id }: { id: string }) {
         {reached(3) && (
         <div id="chapter-3" className="scroll-mt-24 flex flex-col gap-6">
           {!isFullPaid && (
-            <ChapterHeader chapter={3} title="החשוד המרכזי" sub="מי שמדבר הכי הרבה, חוטף ראשון." />
+            <ChapterHeader chapter={3} title={t.chapter3Title} sub={t.chapter3Sub} />
           )}
           {/* Primary User Profile (The Person who talks the most in the group) */}
           <div className="p-5 sm:p-6 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col gap-3 shadow-xs">
@@ -494,7 +555,7 @@ export default function SummaryClient({ id }: { id: string }) {
                 <span className="text-xl">🏆</span>
                 <div>
                   <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wider block">
-                    מסדר זיהוי • הדמות שהכי מדברת בקבוצה
+                    {t.lineupTopTalker}
                   </span>
                   <h3 className="font-black text-slate-900 text-lg sm:text-xl">
                     {freeContent.primary_user_profile.user_name}
@@ -510,41 +571,29 @@ export default function SummaryClient({ id }: { id: string }) {
             </p>
           </div>
 
+          <ShareReport id={id} title={shareTitle} language={language} />
         </div>
         )}
 
         {/* ========================================================================= */}
-        {/* PAYWALL LINE: everything from the second participant's lineup onward is locked */}
+        {/* HARD PAYWALL: the unpaid page ends at this card. Render nothing below it. */}
         {/* ========================================================================= */}
         {!isFullPaid && reached(3) && (
-          <div id="chapter-4" className="scroll-mt-24 flex flex-col gap-6">
-            <ChapterHeader chapter={4} title="ועכשיו, הצד השני" sub="מכאן והלאה הכול כבר כתוב. רק מושחר." />
-            {lockedPreview && (
+          <div id="chapter-4" data-hard-paywall className="scroll-mt-24 flex flex-col gap-6">
+            <ChapterHeader chapter={4} title={t.chapter4Title} sub={t.chapter4Sub} />
+            <Cliffhanger totalMessages={stats?.totalMessages} metrics={data.metrics} />
+            {lockedPreview ? (
               <SecondProfileLock
                 profile={lockedPreview.profile}
                 messageCount={stats?.participants.find((p) => p.name === lockedPreview.profile.user_name)?.count}
                 teaser={paywallTeasers[0]}
                 onUnlock={handleCheckout}
                 busy={isCheckingOut}
-                error={checkoutError}
+                error={checkoutError && errorText(app.language, checkoutError)}
               />
-            )}
-            <Cliffhanger totalMessages={stats?.totalMessages} metrics={data.metrics} />
-            {lockedPreview ? (
-              <LockedDossier preview={lockedPreview} teasers={paywallTeasers} participants={stats?.participants || []} />
             ) : (
-              paywallTeasers.map((hint, i) => (
-                <p key={i} className="px-4 py-3 rounded-2xl bg-slate-100 border border-slate-200 text-sm font-medium">
-                  🔒 {hint}
-                </p>
-              ))
+              <UnlockCta onUnlock={handleCheckout} busy={isCheckingOut} error={checkoutError && errorText(app.language, checkoutError)} />
             )}
-            <UnlockCta
-              onUnlock={handleCheckout}
-              busy={isCheckingOut}
-              error={checkoutError}
-              otherName={lockedPreview?.profile.user_name}
-            />
           </div>
         )}
 
@@ -559,7 +608,7 @@ export default function SummaryClient({ id }: { id: string }) {
                 <div className="flex items-center gap-2 border-b border-sky-100 pb-2">
                   <span className="text-2xl">🎭</span>
                   <h2 className="text-xl sm:text-2xl font-black text-slate-900">
-                    מסדר זיהוי: הפרופיל של {premiumContent.secondary_user_profile.user_name}
+                    {fillString(t.lineupOf, { name: premiumContent.secondary_user_profile.user_name })}
                   </h2>
                 </div>
                 <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-br from-sky-50 to-indigo-50 border border-sky-200 shadow-xs flex flex-col gap-3">
@@ -583,7 +632,7 @@ export default function SummaryClient({ id }: { id: string }) {
                 <section className="flex flex-col gap-4">
                 <div className="flex items-center gap-2 border-b border-sky-100 pb-2">
                   <span className="text-2xl">🎭</span>
-                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">מסדר זיהוי: הפרופיל של {profile.user_name}</h2>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">{fillString(t.lineupOf, { name: profile.user_name })}</h2>
                 </div>
                   <div className="p-5 sm:p-6 rounded-3xl bg-sky-50 border border-sky-200 flex flex-col gap-3">
                     <span className="self-start px-3 py-1 rounded-full bg-amber-300 text-slate-900 font-bold text-xs">
@@ -600,7 +649,7 @@ export default function SummaryClient({ id }: { id: string }) {
                 <section className="flex flex-col gap-4">
                 <div className="flex items-center gap-2 border-b border-sky-100 pb-2">
                   <span className="text-2xl">🧠</span>
-                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">ניתוח העומק של הדינמיקה</h2>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">{t.deepDive}</h2>
                 </div>
                   <p className="whitespace-pre-line text-slate-700 text-sm sm:text-base leading-relaxed">
                     {premiumContent.relationship_deep_dive}
@@ -614,7 +663,7 @@ export default function SummaryClient({ id }: { id: string }) {
               <section className="flex flex-col gap-4">
                 <div className="flex items-center gap-2 border-b border-rose-100 pb-2">
                   <span className="text-2xl">☣️</span>
-                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">מד הרעילות</h2>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">{t.toxicityTitle}</h2>
                 </div>
                 <ToxicityBars metrics={premiumContent.toxicity_metrics} />
               </section>
@@ -624,7 +673,7 @@ export default function SummaryClient({ id }: { id: string }) {
             <section className="flex flex-col gap-4">
               <div className="flex items-center gap-2 border-b border-rose-100 pb-2">
                 <span className="text-2xl">🚩</span>
-                <h2 className="text-xl sm:text-2xl font-black text-slate-900">הדגלים האדומים</h2>
+                <h2 className="text-xl sm:text-2xl font-black text-slate-900">{t.redFlagsTitle}</h2>
               </div>
               <div className="grid grid-cols-1 gap-4">
                 {premiumContent.toxic_traits.map((trait, idx) => (
@@ -649,7 +698,7 @@ export default function SummaryClient({ id }: { id: string }) {
 
             {premiumContent.red_flags_verdict && (
               <Reveal className="p-6 rounded-3xl bg-rose-600 text-white flex flex-col gap-2">
-                <h3 className="font-black text-base sm:text-lg">🚩 פסק הדין: מי הדגל האדום</h3>
+                <h3 className="font-black text-base sm:text-lg">🚩 {t.redFlagsVerdictTitle}</h3>
                 <p className="text-sm sm:text-base leading-relaxed">{premiumContent.red_flags_verdict}</p>
               </Reveal>
             )}
@@ -658,7 +707,7 @@ export default function SummaryClient({ id }: { id: string }) {
               <section className="flex flex-col gap-4">
                 <div className="flex items-center gap-2 border-b border-amber-100 pb-2">
                   <span className="text-2xl">🧾</span>
-                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">הקבלות</h2>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">{t.receiptsTitle}</h2>
                 </div>
                 {premiumContent.quote_receipts.map((receipt, idx) => (
                   <Reveal key={idx} className="flex flex-col gap-2">
@@ -674,7 +723,7 @@ export default function SummaryClient({ id }: { id: string }) {
               <section className="flex flex-col gap-4">
                 <div className="flex items-center gap-2 border-b border-amber-100 pb-2">
                   <span className="text-2xl">🏆</span>
-                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">פרסי הצ'אט</h2>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">{t.awardsTitle}</h2>
                 </div>
                 <AwardCards awards={premiumContent.chat_awards} />
               </section>
@@ -686,7 +735,7 @@ export default function SummaryClient({ id }: { id: string }) {
                 <div className="flex items-center gap-2 border-b border-amber-100 pb-2">
                   <span className="text-2xl">🐘</span>
                   <h2 className="text-xl sm:text-2xl font-black text-slate-900">
-                    הפיל שבחדר (מה שאף אחד מכם לא מעז לומר)
+                    {t.elephantTitle}
                   </h2>
                 </div>
                 <div className="p-6 rounded-3xl bg-amber-50/70 border border-amber-200">
@@ -700,7 +749,7 @@ export default function SummaryClient({ id }: { id: string }) {
             {premiumContent.standup_roast && (
               <Reveal>
                 <section className="p-6 sm:p-8 rounded-3xl bg-slate-950 text-white flex flex-col gap-4 shadow-xl">
-                  <h2 className="text-xl sm:text-2xl font-black">🎤 מופע הסטנדאפ המלא</h2>
+                  <h2 className="text-xl sm:text-2xl font-black">🎤 {t.standupTitle}</h2>
                   <p className="whitespace-pre-line text-slate-200 text-sm sm:text-base leading-loose">
                     {premiumContent.standup_roast}
                   </p>
@@ -712,59 +761,53 @@ export default function SummaryClient({ id }: { id: string }) {
               <section className="p-6 sm:p-8 rounded-3xl bg-slate-900 text-white flex flex-col gap-4 shadow-xl">
                 <div className="flex items-center gap-3">
                   <div className="relative w-10 h-10 rounded-full overflow-hidden border-2 border-amber-400 bg-white shrink-0">
-                    <Image src="/jhon.jpg" alt="JHON" fill className="object-cover" />
+                    <Image src="/john.jpg" alt="JOHN" fill className="object-cover" />
                   </div>
                   <div>
-                    <h3 className="font-black text-base text-white">גזר הדין הסופי: איפה תהיו בעוד 5 שנים? 🔮</h3>
-                    <span className="text-xs text-amber-300 font-mono">מסקנות סופיות של החקירה</span>
+                    <h3 className="font-black text-base text-white">{t.verdictTitle} 🔮</h3>
+                    <span className="text-xs text-amber-300 font-mono">{t.verdictSub}</span>
                   </div>
                 </div>
                 <p className="text-slate-200 text-sm sm:text-base leading-relaxed">{premiumContent.final_verdict}</p>
                 <div className="flex items-center justify-between border-t border-slate-800 pt-4 text-xs">
-                  <span className="font-bold text-amber-400">הבלש JHON 🔍</span>
-                  <span className="text-slate-400">דוח Chat Roast מאומת</span>
+                  <span className="font-bold text-amber-400">{t.detectiveJohn} 🔍</span>
+                  <span className="text-slate-400">{t.verifiedReport}</span>
                 </div>
               </section>
             </Reveal>
 
-            {/* Actions: Share & Print */}
+            {/* Actions: Print & New chat */}
             <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-slate-200">
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleCopyLink}
-                  className="px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition-all flex items-center gap-2 shadow-xs cursor-pointer"
-                >
-                  <span>{copiedLink ? "✓ הקישור הועתק בהצלחה!" : "🔗 שתף דוח (העתק קישור)"}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium transition-all cursor-pointer"
-                >
-                  🖨️ הדפס / שמור כ-PDF
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium transition-all cursor-pointer"
+              >
+                🖨️ {t.printPdf}
+              </button>
 
               <Link
                 href="/"
                 className="text-xs sm:text-sm text-sky-700 hover:underline font-bold"
               >
-                + נתח צ'אט נוסף
+                + {t.analyzeAnother}
               </Link>
             </div>
           </div>
         )}
+
+        {/* Bottom share button: paid only, so nothing follows the paywall */}
+        {isFullPaid && <ShareReport id={id} title={shareTitle} language={language} />}
       </article>
 
       {/* Sticky Watermark Footer */}
       <div className="fixed bottom-3 right-1/2 translate-x-1/2 z-30 pointer-events-none">
         <div className="bg-slate-900/80 backdrop-blur-md text-white/90 border border-slate-700/60 px-4 py-1.5 rounded-full text-[11px] font-bold shadow-lg flex items-center gap-2">
           <span>🔍</span>
-          <span>JHON • Chat Roast Private Report</span>
+          <span>JOHN • Chat Roast Private Report</span>
         </div>
       </div>
     </div>
+    </ReportI18nProvider>
   );
 }

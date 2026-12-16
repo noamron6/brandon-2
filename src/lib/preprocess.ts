@@ -2,6 +2,8 @@
  * Preprocessing logic as mandated by PRD Section 6.2
  */
 
+import { AppError } from "./errors";
+
 // Regex for international (+972...) and Israeli local (05...) phone numbers,
 // handling spaces, dashes, parentheses and prefixes.
 const PHONE_NUMBER_REGEX = /(?:\+?972[-.\s]?|0)(?:5[0-9]|[2-489])[-.\s]?\d{3}[-.\s]?\d{4}/g;
@@ -18,12 +20,12 @@ export interface PreprocessResult {
 
 export function preprocessChatText(rawText: string): PreprocessResult {
   if (!rawText || typeof rawText !== "string") {
-    throw new Error("קובץ הטקסט ריק או לא תקין");
+    throw new AppError("emptyChat", "קובץ הטקסט ריק או לא תקין");
   }
 
   let text = rawText.trim();
   if (text.length === 0) {
-    throw new Error("תוכן הצ'אט ריק");
+    throw new AppError("emptyChat", "תוכן הצ'אט ריק");
   }
 
   // 1. Redact phone numbers
@@ -31,14 +33,14 @@ export function preprocessChatText(rawText: string): PreprocessResult {
   
   text = text.replace(PHONE_NUMBER_REGEX, () => {
     redactionCount++;
-    return "[מספר]";
+    return "[***]";
   });
 
   text = text.replace(PHONE_GENERAL_REGEX, (match) => {
     // Avoid redacting simple short numbers or timestamps like 12:30 or 2024
     if (match.replace(/\D/g, "").length >= 7) {
       redactionCount++;
-      return "[מספר]";
+      return "[***]";
     }
     return match;
   });
@@ -55,8 +57,8 @@ export function preprocessChatText(rawText: string): PreprocessResult {
   }
 
   // 3. Final emptiness check
-  if (text.replace(/\[מספר\]/g, "").trim().length < 20) {
-    throw new Error("הצ'אט קצר מדי או אינו מכיל מספיק תוכן לעיבוד");
+  if (text.replace(/\[\*\*\*\]/g, "").trim().length < 20) {
+    throw new AppError("chatTooShort", "הצ'אט קצר מדי או אינו מכיל מספיק תוכן לעיבוד");
   }
 
   return {

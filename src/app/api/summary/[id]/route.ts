@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSummaryTeaser, getSummaryFull, getSummaryRaw } from "@/lib/db";
+import { getSummaryTeaser, getSummaryFull, getSummaryRaw, getTranslation } from "@/lib/db";
+import { DEFAULT_LANGUAGE, normalizeLanguage } from "@/lib/languages";
 import { FreeContent, PremiumContent } from "@/lib/types";
 import { buildLockedPreview } from "@/lib/lockedPreview";
 
@@ -173,6 +174,25 @@ function normalizeFreeContent(teaserData: any, rawRecord?: any): FreeContent | n
   return null;
 }
 
+/** Swaps in the stored translation when one exists; otherwise the report stays as generated. */
+function localize<T extends { free_text: string; paid_text?: string; title: string }>(
+  record: T,
+  id: string,
+  language: string | null
+): T {
+  const translation = language ? getTranslation(id, language) : null;
+  if (!translation) return record;
+  let title = record.title;
+  try {
+    title = JSON.parse(translation.free_text).title || title;
+  } catch {}
+  return { ...record, ...translation, title };
+}
+
+function languageFields(teaserData: any) {
+  return { language: teaserData.language || DEFAULT_LANGUAGE, ui: teaserData.ui || null };
+}
+
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -182,6 +202,7 @@ export async function GET(
     const { searchParams } = new URL(req.url);
     const token = searchParams.get("token");
     const sessionId = searchParams.get("session_id");
+    const lang = searchParams.get("lang") ? normalizeLanguage(searchParams.get("lang")) : null;
 
     if (!id) {
       return NextResponse.json({ error: "מזהה סיכום חסר" }, { status: 400 });
@@ -189,21 +210,24 @@ export async function GET(
 
     // 1. If an access_token was provided: user is requesting FULL content
     if (token) {
-      const fullRecord = getSummaryFull(id, token);
-      if (!fullRecord) {
+      const stored = getSummaryFull(id, token);
+      if (!stored) {
         const raw = getSummaryRaw(id);
         if (!raw) {
-          return NextResponse.json({ error: "הדוח לא נמצא" }, { status: 404 });
+          return NextResponse.json({ code: "reportNotFound", error: "הדוח לא נמצא" }, { status: 404 });
         }
 
         return NextResponse.json(
           {
+            code: "accessDenied",
             error: "גישה נדחתה: אסימון לא תואם או שהדוח עדיין לא שולם.",
             paid: Boolean(raw.paid),
           },
           { status: 403 }
         );
       }
+
+      const fullRecord = localize(stored, id, lang);
 
       let teaserData: any = {};
       try {
@@ -231,6 +255,7 @@ export async function GET(
         created_at: fullRecord.created_at,
         paid_at: fullRecord.paid_at,
         token: fullRecord.access_token,
+        ...languageFields(teaserData),
       });
     }
 
@@ -238,25 +263,26 @@ export async function GET(
     if (sessionId) {
       const raw = getSummaryRaw(id);
       if (!raw) {
-        return NextResponse.json({ error: "הדוח לא נמצא" }, { status: 404 });
+        return NextResponse.json({ code: "reportNotFound", error: "הדוח לא נמצא" }, { status: 404 });
       }
 
       if (raw.paid && raw.stripe_session_id === sessionId) {
+        const record = localize(raw, id, lang);
         let teaserData: any = {};
         try {
-          teaserData = JSON.parse(raw.free_text);
+          teaserData = JSON.parse(record.free_text);
         } catch (e) {
           teaserData = {};
         }
 
-        const parsedPremium = normalizePremiumContent(raw.paid_text);
+        const parsedPremium = normalizePremiumContent(record.paid_text);
 
-        const freeContent = normalizeFreeContent(teaserData, raw);
+        const freeContent = normalizeFreeContent(teaserData, record);
 
         return NextResponse.json({
           id: raw.id,
-          title: raw.title,
-          intro: freeContent?.opening_intro || teaserData.intro || raw.title,
+          title: record.title,
+          intro: freeContent?.opening_intro || teaserData.intro || record.title,
           analysis_metadata: teaserData.analysis_metadata || null,
           stats_roasts: teaserData.stats_roasts || null,
           metrics: teaserData.metrics || null,
@@ -268,6 +294,7 @@ export async function GET(
           created_at: raw.created_at,
           paid_at: raw.paid_at,
           token: raw.access_token,
+          ...languageFields(teaserData),
         });
       }
 
@@ -280,10 +307,12 @@ export async function GET(
     }
 
     // 3. Otherwise: return public teaser metadata ONLY
-    const teaser = getSummaryTeaser(id);
-    if (!teaser) {
-      return NextResponse.json({ error: "הדוח לא נמצא" }, { status: 404 });
+    const storedTeaser = getSummaryTeaser(id);
+    if (!storedTeaser) {
+      return NextResponse.json({ code: "reportNotFound", error: "הדוח לא נמצא" }, { status: 404 });
     }
+
+    const teaser = localize(storedTeaser, id, lang);
 
     let teaserData: any = {};
     try {
@@ -292,7 +321,8 @@ export async function GET(
       teaserData = { intro: teaser.free_text, stats: null };
     }
 
-    const raw = getSummaryRaw(id);
+    const storedRaw = getSummaryRaw(id);
+    const raw = storedRaw ? localize(storedRaw, id, lang) : null;
     const freeContent = normalizeFreeContent(teaserData, raw);
 
     // If report has already been paid, return the full premium content automatically!
@@ -313,6 +343,7 @@ export async function GET(
         created_at: teaser.created_at,
         paid_at: raw.paid_at,
         token: raw.access_token,
+        ...languageFields(teaserData),
       });
     }
 
@@ -331,6 +362,7 @@ export async function GET(
       paywall_teasers: teaserData.paywall_teasers || teaserData.freeTeaser?.paywall_teasers || [],
       stats: teaserData.stats || null,
       locked_preview: lockedPreview,
+      ...languageFields(teaserData),
       paid: false,
       created_at: teaser.created_at,
     });

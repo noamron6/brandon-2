@@ -2,7 +2,7 @@ import Link from "next/link";
 
 export default function PrivacyPage() {
   return (
-    <div className="max-w-3xl mx-auto px-4 py-12 flex flex-col gap-6 text-slate-800">
+    <div dir="rtl" lang="he" className="max-w-3xl mx-auto px-4 py-12 flex flex-col gap-6 text-slate-800">
       <Link href="/" className="text-xs text-sky-700 hover:underline font-bold">
         ← חזרה לדף הראשי
       </Link>
@@ -21,7 +21,7 @@ export default function PrivacyPage() {
         <h2 className="text-lg font-bold text-sky-900">2. הסרת מספרי טלפון ופרטים מזהים</h2>
         <p>
           לפני שליחת הטקסט למודל ה-AI, המערכת מבצעת סינון מקדים שמחליף מספרי טלפון (כגון 05X או +972)
-          במחרוזת כללית [מספר] על מנת למנוע חשיפת פרטי תקשורת אישיים.
+          במחרוזת כללית [***] על מנת למנוע חשיפת פרטי תקשורת אישיים.
         </p>
 
         <h2 className="text-lg font-bold text-sky-900">3. שמירת הסיכום ותוקפו</h2>

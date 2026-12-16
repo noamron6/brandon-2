@@ -249,4 +249,8 @@ export interface TeaserResponseData {
   created_at: string;
   token?: string;
   pendingWebhook?: boolean;
+  /** Preset code ("he", "en", ...) or the language the user typed. */
+  language?: string;
+  /** Translated screen labels, only for typed languages. */
+  ui?: Record<string, string> | null;
 }

@@ -2,7 +2,7 @@ import Link from "next/link";
 
 export default function TermsPage() {
   return (
-    <div className="max-w-3xl mx-auto px-4 py-12 flex flex-col gap-6 text-slate-800">
+    <div dir="rtl" lang="he" className="max-w-3xl mx-auto px-4 py-12 flex flex-col gap-6 text-slate-800">
       <Link href="/" className="text-xs text-sky-700 hover:underline font-bold">
         ← חזרה לדף הראשי
       </Link>

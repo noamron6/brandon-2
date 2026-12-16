@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { saveOtp, verifyOtpCode } from "@/lib/db";
 import { sendOtpEmail, isSmtpConfigured } from "@/lib/email";
+import { DEFAULT_LANGUAGE, normalizeLanguage } from "@/lib/languages";
 
 export async function POST(req: NextRequest) {
   try {
@@ -8,7 +9,7 @@ export async function POST(req: NextRequest) {
     const { action, email, code } = body;
 
     if (!email || !email.includes("@")) {
-      return NextResponse.json({ error: "כתובת אימייל לא תקינה" }, { status: 400 });
+      return NextResponse.json({ code: "invalidEmail", error: "כתובת אימייל לא תקינה" }, { status: 400 });
     }
 
     const cleanEmail = email.trim().toLowerCase();
@@ -22,7 +23,11 @@ export async function POST(req: NextRequest) {
       saveOtp(cleanEmail, generatedCode);
 
       // Attempt real email delivery
-      const sendResult = await sendOtpEmail(cleanEmail, generatedCode);
+      const sendResult = await sendOtpEmail(
+        cleanEmail,
+        generatedCode,
+        normalizeLanguage(body.language) || DEFAULT_LANGUAGE
+      );
 
       if (sendResult.delivered) {
         return NextResponse.json({
@@ -47,7 +52,7 @@ export async function POST(req: NextRequest) {
     // 2. Verify OTP
     if (action === "verify") {
       if (!code) {
-        return NextResponse.json({ error: "אנא הזן את קוד האימות" }, { status: 400 });
+        return NextResponse.json({ code: "missingCode", error: "אנא הזן את קוד האימות" }, { status: 400 });
       }
 
       const result = verifyOtpCode(cleanEmail, code);
@@ -60,7 +65,7 @@ export async function POST(req: NextRequest) {
       }
 
       return NextResponse.json(
-        { error: result.reason || "קוד אימות שגוי. נסה שוב." },
+        { code: result.code, error: result.reason || "קוד אימות שגוי. נסה שוב." },
         { status: 400 }
       );
     }

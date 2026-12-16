@@ -60,6 +60,10 @@ const SYSTEM_MESSAGE_PATTERNS = [
   // Call logs - whole message only, so "נדבר בשיחה קולית מחר" stays a real message
   /^(?:שיחה קולית|שיחת וידאו)(?:\s+שהוחמצה)?(?:\s*,?\s*\d.*)?$/,
   /^(?:Missed )?(?:voice|video) call(?:,.*)?$/i,
+  // French, Spanish, Portuguese and German exports
+  /chiffrés de bout en bout|cifrad[oa]s? de extremo a extremo|criptografia de ponta a ponta|Ende-zu-Ende[- ]verschlüsselt/i,
+  /^<(?:Médias omis|Multimedia omitido|Mídia oculta|Arquivo de mídia oculto|Ficheiro não revelado|Medien ausgeschlossen|Medien weggelassen)>$/i,
+  /^(?:Ce message a été supprimé|Vous avez supprimé ce message|Se eliminó este mensaje|Eliminaste este mensaje|Mensagem apagada|Você apagou essa mensagem|Diese Nachricht wurde gelöscht|Du hast diese Nachricht gelöscht)\.?$/i,
   // Deleted messages
   /הודעה זו נמחקה/i,
   /ההודעה הזו נמחקה/i,

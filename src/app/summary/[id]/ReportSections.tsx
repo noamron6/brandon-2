@@ -9,6 +9,8 @@ import type {
   StatsRoasts,
   ToxicityMetric,
 } from "@/lib/types";
+import { fillString } from "@/lib/reportStrings";
+import { useReportI18n } from "./ReportI18n";
 
 // ─────────────────────────────────────────────
 // Helpers
@@ -61,11 +63,11 @@ export function Reveal({
   );
 }
 
-function fmtDate(date: string | null | undefined): string {
+function fmtDate(date: string | null | undefined, locale: string): string {
   if (!date) return "";
   const d = new Date(`${date}T00:00:00Z`);
   if (Number.isNaN(d.getTime())) return date;
-  return d.toLocaleDateString("he-IL", { timeZone: "UTC", year: "numeric", month: "long", day: "numeric" });
+  return d.toLocaleDateString(locale, { timeZone: "UTC", year: "numeric", month: "long", day: "numeric" });
 }
 
 function fmtHour(h: number): string {
@@ -102,14 +104,14 @@ export function ChatBubble({
   return (
     <div
       className={`max-w-[92%] sm:max-w-[80%] rounded-2xl px-4 py-2.5 shadow-sm text-slate-900 ${
-        mine ? "self-start bg-[#dcf8c6] rounded-tr-sm" : "self-end bg-white rounded-tl-sm"
+        mine ? "self-start bg-[#dcf8c6] rounded-ss-sm" : "self-end bg-white rounded-se-sm"
       }`}
     >
       <div className="flex items-center justify-between gap-4 mb-0.5">
         <span className={`font-bold text-xs ${mine ? "text-[#075e54]" : "text-sky-700"}`}>{sender}</span>
         {meta && <span className="text-[10px] text-slate-500 font-mono shrink-0">{meta}</span>}
       </div>
-      <p className={`text-sm leading-snug whitespace-pre-line break-words ${clamp ? "line-clamp-[12]" : ""}`}>{text}</p>
+      <p dir="auto" className={`text-sm leading-snug whitespace-pre-line break-words ${clamp ? "line-clamp-[12]" : ""}`}>{text}</p>
     </div>
   );
 }
@@ -220,17 +222,18 @@ function Bar({ percent, className }: { percent: number; className: string }) {
 // ─────────────────────────────────────────────
 
 function TalkAndStartersCard({ m, roast }: { m: ChatMetrics; roast?: string | null }) {
+  const { t, locale } = useReportI18n();
   const starters = m.conversationStarters;
   return (
-    <StatBlock theme="sky" emoji="💬" title="מי מדבר, מי פותח" kicker="מדד הדיבור" roast={roast}>
+    <StatBlock theme="sky" emoji="💬" title={t.talkTitle} kicker={t.talkKicker} roast={roast}>
       <div className="flex flex-col gap-3">
-        <span className="text-xs font-bold text-white/70">נתח ההודעות</span>
+        <span className="text-xs font-bold text-white/70">{t.talkShare}</span>
         {m.participantBreakdown.map((p, i) => (
           <div key={p.name} className="flex flex-col gap-1.5">
             <div className="flex items-baseline justify-between gap-2 text-sm font-bold">
               <span className={personColor(i).text}>{p.name}</span>
               <span className="font-mono text-white/80">
-                {p.percentage}% · {p.messages.toLocaleString("he-IL")} הודעות
+                {p.percentage}% · {fillString(t.messages, { count: p.messages.toLocaleString(locale) })}
               </span>
             </div>
             <Bar percent={p.percentage} className={personColor(i).bar} />
@@ -241,14 +244,14 @@ function TalkAndStartersCard({ m, roast }: { m: ChatMetrics; roast?: string | nu
       {starters.totalStarts > 0 && (
         <div className="flex flex-col gap-3 border-t border-white/10 pt-4">
           <span className="text-xs font-bold text-white/70">
-            מי פותח את השיחה (אחרי שתיקה של {starters.silenceThresholdHours}+ שעות, {starters.totalStarts} פעמים)
+            {fillString(t.startersTitle, { hours: starters.silenceThresholdHours, count: starters.totalStarts })}
           </span>
           {starters.byParticipant.map((p, i) => (
             <div key={p.name} className="flex flex-col gap-1.5">
               <div className="flex items-baseline justify-between gap-2 text-sm font-bold">
                 <span className={personColor(i).text}>{p.name}</span>
                 <span className="font-mono text-white/80">
-                  {p.percentage}% · {p.starts} פתיחות
+                  {p.percentage}% · {fillString(t.opens, { count: p.starts })}
                 </span>
               </div>
               <Bar percent={p.percentage} className={personColor(i).bar} />
@@ -261,21 +264,22 @@ function TalkAndStartersCard({ m, roast }: { m: ChatMetrics; roast?: string | nu
 }
 
 function NicknamesCard({ m }: { m: ChatMetrics }) {
+  const { t } = useReportI18n();
   const withNick = m.nicknames.filter((n) => n.nickname);
   if (withNick.length === 0) return null;
   return (
-    <StatBlock theme="pink" emoji="🏷️" title="איך אתם קוראים זה לזה" kicker="כינויי חיבה">
+    <StatBlock theme="pink" emoji="🏷️" title={t.nicknamesTitle} kicker={t.nicknamesKicker}>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {m.nicknames.map((n, i) => (
           <div key={n.name} className="rounded-2xl bg-white/10 border border-white/10 p-4 flex flex-col gap-1">
-            <span className={`text-xs font-bold ${personColor(i).text}`}>{n.name} קורא/ת:</span>
+            <span className={`text-xs font-bold ${personColor(i).text}`}>{fillString(t.calls, { name: n.name })}</span>
             {n.nickname ? (
               <>
                 <span className="text-2xl sm:text-3xl font-black">&ldquo;{n.nickname}&rdquo;</span>
-                <span className="text-xs text-white/70 font-mono">{n.count} פעמים</span>
+                <span className="text-xs text-white/70 font-mono">{fillString(t.times, { count: n.count })}</span>
               </>
             ) : (
-              <span className="text-sm font-bold text-white/60">אפס כינויים. קר שם.</span>
+              <span className="text-sm font-bold text-white/60">{t.noNickname}</span>
             )}
           </div>
         ))}
@@ -285,6 +289,7 @@ function NicknamesCard({ m }: { m: ChatMetrics }) {
 }
 
 function HourlyChart({ hourly, peakHour, lateStart }: { hourly: number[]; peakHour: number | null; lateStart: number }) {
+  const { t, locale, dir } = useReportI18n();
   const { ref, seen } = useInView<HTMLDivElement>();
   const max = Math.max(1, ...hourly);
   return (
@@ -297,7 +302,7 @@ function HourlyChart({ hourly, peakHour, lateStart }: { hourly: number[]; peakHo
             <div
               key={h}
               className="flex-1 h-full flex items-end"
-              title={`${fmtHour(h)} · ${n.toLocaleString("he-IL")} הודעות`}
+              title={`${fmtHour(h)} · ${fillString(t.messages, { count: n.toLocaleString(locale) })}`}
             >
               <div
                 className={`w-full rounded-t-md transition-[height] duration-1000 ease-out motion-reduce:transition-none ${
@@ -316,12 +321,12 @@ function HourlyChart({ hourly, peakHour, lateStart }: { hourly: number[]; peakHo
           </span>
         ))}
       </div>
-      <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-[11px] text-white/70 pt-1" dir="rtl">
+      <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-[11px] text-white/70 pt-1" dir={dir}>
         <span className="flex items-center gap-1.5">
-          <i className="w-2.5 h-2.5 rounded-sm bg-amber-300" /> שעת שיא
+          <i className="w-2.5 h-2.5 rounded-sm bg-amber-300" /> {t.peakHourLegend}
         </span>
         <span className="flex items-center gap-1.5">
-          <i className="w-2.5 h-2.5 rounded-sm bg-violet-400" /> לילה ({lateStart}:00 ואילך)
+          <i className="w-2.5 h-2.5 rounded-sm bg-violet-400" /> {fillString(t.nightLegend, { hour: lateStart })}
         </span>
       </div>
     </div>
@@ -329,41 +334,52 @@ function HourlyChart({ hourly, peakHour, lateStart }: { hourly: number[]; peakHo
 }
 
 function RhythmCard({ m, roast }: { m: ChatMetrics; roast?: string | null }) {
+  const { t, locale } = useReportI18n();
   const r = m.activityRhythm;
   if (!r) return null;
   return (
-    <StatBlock theme="amber" emoji="⏱️" title="הקצב שלכם" kicker="יום השיא והשתיקות" roast={roast}>
+    <StatBlock theme="amber" emoji="⏱️" title={t.rhythmTitle} kicker={t.rhythmKicker} roast={roast}>
       <div className="grid grid-cols-2 gap-3">
         {r.peakDay && (
           <BigStat
-            label="יום השיא"
-            value={`${r.peakDay.messages.toLocaleString("he-IL")} הודעות`}
-            sub={fmtDate(r.peakDay.date)}
+            label={t.peakDay}
+            value={fillString(t.messages, { count: r.peakDay.messages.toLocaleString(locale) })}
+            sub={fmtDate(r.peakDay.date, locale)}
           />
         )}
         {r.longestSilence && (
           <BigStat
-            label="השתיקה הארוכה ביותר"
-            value={r.longestSilence.days >= 1 ? `${r.longestSilence.days} ימים` : `${r.longestSilence.hours} שעות`}
-            sub={`${fmtDate(r.longestSilence.from.slice(0, 10))} ← ${fmtDate(r.longestSilence.to.slice(0, 10))}`}
+            label={t.longestSilence}
+            value={
+              r.longestSilence.days >= 1
+                ? fillString(t.days, { count: r.longestSilence.days })
+                : fillString(t.hours, { count: r.longestSilence.hours })
+            }
+            sub={fillString(t.dateRange, {
+              from: fmtDate(r.longestSilence.from.slice(0, 10), locale),
+              to: fmtDate(r.longestSilence.to.slice(0, 10), locale),
+            })}
           />
         )}
         {r.longestStreak && (
           <BigStat
-            label="רצף ימים"
-            value={`${r.longestStreak.days} ימים ברצף`}
-            sub={`${fmtDate(r.longestStreak.startDate)} עד ${fmtDate(r.longestStreak.endDate)}`}
+            label={t.streak}
+            value={fillString(t.streakValue, { count: r.longestStreak.days })}
+            sub={fillString(t.dateRange, {
+              from: fmtDate(r.longestStreak.startDate, locale),
+              to: fmtDate(r.longestStreak.endDate, locale),
+            })}
           />
         )}
         <BigStat
-          label={`הודעות לילה (אחרי ${r.lateNightStartHour}:00)`}
+          label={fillString(t.lateMessages, { hour: r.lateNightStartHour })}
           value={`${r.lateNightPercentage}%`}
-          sub={r.peakHour ? `שעת השיא: ${fmtHour(r.peakHour.hour)}` : undefined}
+          sub={r.peakHour ? fillString(t.peakHourIs, { hour: fmtHour(r.peakHour.hour) }) : undefined}
         />
       </div>
 
       <div className="flex flex-col gap-2 border-t border-white/10 pt-4">
-        <span className="text-xs font-bold text-white/70">הודעות לפי שעה ביממה</span>
+        <span className="text-xs font-bold text-white/70">{t.byHour}</span>
         <HourlyChart hourly={r.hourly} peakHour={r.peakHour?.hour ?? null} lateStart={r.lateNightStartHour} />
       </div>
     </StatBlock>
@@ -371,9 +387,10 @@ function RhythmCard({ m, roast }: { m: ChatMetrics; roast?: string | null }) {
 }
 
 function LongestMessagesCard({ m, roast }: { m: ChatMetrics; roast?: string | null }) {
+  const { t, locale } = useReportI18n();
   if (m.longestMessages.length === 0) return null;
   return (
-    <StatBlock theme="emerald" emoji="📜" title="ההודעה הארוכה ביותר" kicker="מונולוג השנה" roast={roast}>
+    <StatBlock theme="emerald" emoji="📜" title={t.longestTitle} kicker={t.longestKicker} roast={roast}>
       <ChatPane>
         {m.longestMessages.map((l, i) => (
           <ChatBubble
@@ -381,7 +398,7 @@ function LongestMessagesCard({ m, roast }: { m: ChatMetrics; roast?: string | nu
             sender={l.name}
             mine={i % 2 === 0}
             text={l.text}
-            meta={`${l.wordCount} מילים${l.date ? ` · ${fmtDate(l.date)}` : ""}`}
+            meta={`${fillString(t.words, { count: l.wordCount })}${l.date ? ` · ${fmtDate(l.date, locale)}` : ""}`}
             clamp
           />
         ))}
@@ -391,6 +408,7 @@ function LongestMessagesCard({ m, roast }: { m: ChatMetrics; roast?: string | nu
 }
 
 function BookendList({ items, names }: { items: BookendMessage[]; names: string[] }) {
+  const { locale } = useReportI18n();
   return (
     <ChatPane>
       {items.map((b, i) => (
@@ -399,7 +417,7 @@ function BookendList({ items, names }: { items: BookendMessage[]; names: string[
           sender={b.sender}
           mine={names.indexOf(b.sender) % 2 === 0}
           text={b.text}
-          meta={b.date ? fmtDate(b.date) : b.time}
+          meta={b.date ? fmtDate(b.date, locale) : b.time}
           clamp
         />
       ))}
@@ -408,16 +426,17 @@ function BookendList({ items, names }: { items: BookendMessage[]; names: string[
 }
 
 function TimelineCard({ m }: { m: ChatMetrics }) {
+  const { t } = useReportI18n();
   if (m.timeline.first.length === 0) return null;
   const names = m.participantBreakdown.map((p) => p.name);
   return (
-    <StatBlock theme="violet" emoji="🎞️" title="מההתחלה ועד הסוף" kicker="ציר הזמן">
+    <StatBlock theme="violet" emoji="🎞️" title={t.timelineTitle} kicker={t.timelineKicker}>
       <div className="flex flex-col gap-2">
-        <span className="text-sm font-black text-violet-200">הכול התחיל כאן</span>
+        <span className="text-sm font-black text-violet-200">{t.startedHere}</span>
         <BookendList items={m.timeline.first} names={names} />
       </div>
       <div className="flex flex-col gap-2 border-t border-white/10 pt-4">
-        <span className="text-sm font-black text-violet-200">ובינתיים, זה נגמר כאן</span>
+        <span className="text-sm font-black text-violet-200">{t.endsHere}</span>
         <BookendList items={m.timeline.last} names={names} />
       </div>
     </StatBlock>

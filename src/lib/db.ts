@@ -43,6 +43,15 @@ db.exec(`
     expires_at INTEGER NOT NULL,
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS report_translations (
+    summary_id TEXT NOT NULL,
+    language TEXT NOT NULL,
+    free_text TEXT NOT NULL,
+    paid_text TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (summary_id, language)
+  );
 `);
 
 try {
@@ -185,7 +194,20 @@ export function cleanupExpiredSummaries(): number {
     WHERE expires_at < ?
   `);
   const res = stmt.run(now);
+  db.prepare(`DELETE FROM report_translations WHERE summary_id NOT IN (SELECT id FROM summaries)`).run();
   return res.changes;
+}
+
+export function getTranslation(id: string, language: string): { free_text: string; paid_text: string } | null {
+  const stmt = db.prepare(`SELECT free_text, paid_text FROM report_translations WHERE summary_id = ? AND language = ?`);
+  return (stmt.get(id, language) as { free_text: string; paid_text: string } | undefined) || null;
+}
+
+/** A translation shares the report's id, so payment status applies to every language. */
+export function saveTranslation(id: string, language: string, freeText: string, paidText: string): void {
+  db.prepare(
+    `INSERT OR REPLACE INTO report_translations (summary_id, language, free_text, paid_text, created_at) VALUES (?, ?, ?, ?, ?)`
+  ).run(id, language, freeText, paidText, new Date().toISOString());
 }
 
 export function saveOtp(email: string, code: string, ttlMs: number = 10 * 60 * 1000): void {
@@ -203,7 +225,7 @@ export function saveOtp(email: string, code: string, ttlMs: number = 10 * 60 * 1
   stmt.run(cleanEmail, code, expiresAt, createdAt);
 }
 
-export function verifyOtpCode(email: string, code: string): { valid: boolean; reason?: string } {
+export function verifyOtpCode(email: string, code: string): { valid: boolean; reason?: string; code?: "otpNotFound" | "otpExpired" | "otpWrong" } {
   const cleanEmail = email.trim().toLowerCase();
   const trimmedCode = (code || "").trim();
 
@@ -216,15 +238,15 @@ export function verifyOtpCode(email: string, code: string): { valid: boolean; re
   const record = stmt.get(cleanEmail) as { email: string; code: string; expires_at: number } | undefined;
 
   if (!record) {
-    return { valid: false, reason: "לא נמצא קוד אימות עבור כתובת מייל זו. אנא בקש קוד חדש." };
+    return { valid: false, code: "otpNotFound", reason: "לא נמצא קוד אימות עבור כתובת מייל זו. אנא בקש קוד חדש." };
   }
 
   if (Date.now() > record.expires_at) {
-    return { valid: false, reason: "תוקף קוד האימות פג. אנא בקש קוד חדש." };
+    return { valid: false, code: "otpExpired", reason: "תוקף קוד האימות פג. אנא בקש קוד חדש." };
   }
 
   if (record.code !== trimmedCode) {
-    return { valid: false, reason: "קוד אימות שגוי. אנא נסה שוב." };
+    return { valid: false, code: "otpWrong", reason: "קוד אימות שגוי. אנא נסה שוב." };
   }
 
   return { valid: true };
