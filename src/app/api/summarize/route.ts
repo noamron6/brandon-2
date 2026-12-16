@@ -115,7 +115,8 @@ export async function POST(req: NextRequest) {
       context,
       userParticipant,
       chatAnalysis.totalMessages,
-      chatAnalysis.messages
+      chatAnalysis.messages,
+      chatAnalysis.metrics
     );
 
     // 6. Generate UUID & Access Token
@@ -133,6 +134,8 @@ export async function POST(req: NextRequest) {
       title: report.free_content.headline,
       intro: report.free_content.opening_intro,
       analysis_metadata: report.analysis_metadata,
+      stats_roasts: report.stats_roasts,
+      metrics: chatAnalysis.metrics,
       free_content: report.free_content,
       paywall_teasers: report.paywall_teasers,
       stats: statsData,
@@ -156,6 +159,8 @@ export async function POST(req: NextRequest) {
       title: report.free_content.headline,
       intro: report.free_content.opening_intro,
       analysis_metadata: report.analysis_metadata,
+      stats_roasts: report.stats_roasts,
+      metrics: chatAnalysis.metrics,
       free_content: report.free_content,
       paywall_teasers: report.paywall_teasers,
       stats: statsData,

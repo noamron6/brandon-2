@@ -10,6 +10,22 @@ import {
   PremiumContent,
   ParticipantStat,
 } from "@/lib/types";
+import {
+  AwardCards,
+  ChatBubble,
+  EvidenceBubble,
+  FreeStatsCards,
+  Reveal,
+  ToxicityBars,
+} from "./ReportSections";
+import {
+  ChapterHeader,
+  Cliffhanger,
+  LockedDossier,
+  NextChapterButton,
+  SecondProfileLock,
+  UnlockCta,
+} from "./PrePaywall";
 
 export default function SummaryClient({ id }: { id: string }) {
   const searchParams = useSearchParams();
@@ -28,6 +44,15 @@ export default function SummaryClient({ id }: { id: string }) {
 
   const [isVerifyingPayment, setIsVerifyingPayment] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  // Free readers unlock the story one chapter at a time; a canceled checkout returns to the end
+  const [chapter, setChapter] = useState(isCanceled ? 3 : 1);
+
+  const goToChapter = (next: number) => {
+    setChapter(next);
+    // Wait for the chapter to mount before scrolling to it
+    setTimeout(() => document.getElementById(`chapter-${next}`)?.scrollIntoView({ behavior: "smooth" }), 60);
+  };
 
   // Fetch summary data
   const fetchSummary = async (showLoading = true) => {
@@ -107,6 +132,7 @@ export default function SummaryClient({ id }: { id: string }) {
         throw new Error(full.error || "שגיאה בטעינת הדוח המלא");
       }
       setData(full);
+      setTimeout(() => document.getElementById("premium")?.scrollIntoView({ behavior: "smooth" }), 60);
     } catch (err: any) {
       console.error(err);
       setCheckoutError(err.message || "שגיאה בפתיחת הדוח");
@@ -216,30 +242,25 @@ export default function SummaryClient({ id }: { id: string }) {
   const stats = data.stats;
   const paywallTeasers = data.paywall_teasers || [];
 
-  // Robust fallback: ensure the story on the group and primary user roast ALWAYS render
-  const fallbackPrimaryName = stats?.participants?.[0]?.name || "המשתמש המוביל";
-  const fallbackSecondaryName = stats?.participants?.[1]?.name || "החברים";
+  const freeContent = data.free_content;
+  if (!freeContent) {
+    return (
+      <div className="max-w-2xl mx-auto px-4 py-16 text-center flex flex-col items-center gap-6">
+        <h2 className="text-2xl font-bold text-slate-900">הדוח הזה אינו שלם</h2>
+        <p className="text-slate-600 text-sm max-w-md">לא נמצא תוכן ניתוח שמור עבור הדוח. נסו לנתח את הצ'אט מחדש.</p>
+        <Link href="/" className="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">
+          חזרה לדף הבית
+        </Link>
+      </div>
+    );
+  }
 
-  const freeContent = data.free_content || {
-    headline: data.title || `חקירת עומק: הדינמיקה של ${fallbackPrimaryName} ו-${fallbackSecondaryName}`,
-    opening_intro:
-      data.intro ||
-      `קראנו את היסטוריית השיחה שלכם. מדובר ברכבת הרים של הצעות, ביטולים, ודינמיקה שגורמת לכל צופה מהצד לתהות איך אתם עדיין שורדים יחד.`,
-    dynamic_analysis: {
-      section_title: `החמ"ל שלא נרדם: הסיפור מאחורי ההודעות של ${fallbackPrimaryName}`,
-      intro_text: `דפוס השיחה מציג הרגל עקבי: ${fallbackPrimaryName} יוזם רעיונות ותוכניות, בעוד שאר הקבוצה מגיבה באיחור אופנתי או מתעלמת באלגנטיות עד שמדובר באוכל או רכילות עסיסית.`,
-      proof_quotes: [],
-      punchline_text: `הקבוצה הזו מתנהלת כמו חמ"ל חירום — המון רעש, דיווחים דחופים, ואפס החלטות שמתבצעות בזמן.`,
-    },
-    primary_user_profile: {
-      user_name: fallbackPrimaryName,
-      roast_title: "מנכ״ל משרד הדמיון המודרך — שיאן ההודעות",
-      psychological_analysis: `${fallbackPrimaryName} שולט בסטטיסטיקת ההודעות ביד רמה. הניתוח הפסיכולוגי מצביע על אדם שלא יכול לסבול שקט בקבוצה: שולח הודעות בצרורות, מעלה הצעות מגלומניות באמצע הלילה, ונעלם בדיוק ברגע שצריך לבצע. קלאסיקה של שיאן דיבור דיגיטלי.`,
-    },
-  };
+  // Paid reports show everything at once
+  const reached = (n: number) => isFullPaid || chapter >= n;
+  const lockedPreview = data.locked_preview;
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-8 sm:py-12 flex flex-col gap-8 pb-24">
+    <div className="max-w-3xl mx-auto px-3 sm:px-4 py-8 sm:py-12 flex flex-col gap-8 pb-24">
       {/* Top Bar: Analyze Another Chat */}
       <div className="flex items-center justify-between border-b border-slate-200 pb-3">
         <Link
@@ -342,12 +363,12 @@ export default function SummaryClient({ id }: { id: string }) {
 
         {/* Big Provocative Headline */}
         <h1 className="text-2xl sm:text-4xl font-black text-slate-900 leading-tight tracking-tight">
-          {freeContent?.headline || data.title}
+          {freeContent.headline || data.title}
         </h1>
 
         {/* Opening Intro */}
         <div className="text-slate-700 text-base sm:text-lg leading-relaxed space-y-4">
-          {(freeContent?.opening_intro || data.intro)?.split("\n\n").map((para, i) => (
+          {(freeContent.opening_intro || data.intro)?.split("\n\n").map((para, i) => (
             <p key={i} className="font-normal text-slate-700">
               {para}
             </p>
@@ -355,62 +376,62 @@ export default function SummaryClient({ id }: { id: string }) {
         </div>
 
         {/* ========================================================================= */}
-        {/* STATS: Total message count & "Who talks more" */}
+        {/* FREE QUANTITATIVE STORY CARDS (+ AI one-liners from stats_roasts) */}
         {/* ========================================================================= */}
-        {stats && stats.participants && stats.participants.length > 0 && (
-          <div className="mt-2 p-5 sm:p-6 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col gap-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-black text-slate-900 text-sm sm:text-base flex items-center gap-2">
-                <span>📊</span>
-                <span>מדד הדיבור: מי חופר יותר בקבוצה?</span>
-              </h3>
-              <span className="text-xs font-bold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-full border border-sky-200">
-                סה״כ {stats.totalMessages} הודעות נבדקו
-              </span>
+        <div id="chapter-1" className="scroll-mt-24" />
+        {!isFullPaid && (
+          <ChapterHeader chapter={1} title="קודם כל, העובדות" sub="בלי פרשנויות. רק מה שהטלפון שלכם כבר יודע." />
+        )}
+        {data.metrics ? (
+          <>
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900">המספרים לא משקרים 📊</h2>
+              {stats && (
+                <span className="text-xs font-bold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-full border border-sky-200">
+                  סה״כ {stats.totalMessages.toLocaleString("he-IL")} הודעות נבדקו
+                </span>
+              )}
             </div>
-
-            <div className="space-y-3">
-              {stats.participants.map((p, idx) => (
+            <FreeStatsCards metrics={data.metrics} roasts={data.stats_roasts} />
+          </>
+        ) : (
+          stats &&
+          stats.participants.length > 0 && (
+            <div className="mt-2 p-5 rounded-2xl bg-slate-900 text-white flex flex-col gap-3">
+              <h3 className="font-black text-sm sm:text-base">📊 מי חופר יותר? ({stats.totalMessages} הודעות)</h3>
+              {stats.participants.map((p) => (
                 <div key={p.name} className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between text-xs font-bold">
-                    <span className="flex items-center gap-1.5 text-slate-800">
-                      <span>{idx === 0 ? "🥇" : idx === 1 ? "🥈" : "🥉"}</span>
-                      <span>{p.name}</span>
-                      {p.isUser && (
-                        <span className="text-[10px] bg-sky-100 text-sky-800 px-1.5 py-0.2 rounded font-semibold">
-                          (אתם)
-                        </span>
-                      )}
-                    </span>
-                    <span className="text-slate-500 font-mono">
-                      {p.count} הודעות ({p.percentage}%)
+                  <div className="flex justify-between text-xs font-bold">
+                    <span>{p.name}</span>
+                    <span className="font-mono text-slate-300">
+                      {p.count} ({p.percentage}%)
                     </span>
                   </div>
-                  {/* Progress bar */}
-                  <div className="w-full h-3 bg-slate-200 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-700 ${
-                        idx === 0
-                          ? "bg-sky-600"
-                          : idx === 1
-                          ? "bg-emerald-500"
-                          : idx === 2
-                          ? "bg-amber-500"
-                          : "bg-indigo-400"
-                      }`}
-                      style={{ width: `${Math.max(p.percentage, 5)}%` }}
-                    />
+                  <div className="h-3 rounded-full bg-white/15 overflow-hidden">
+                    <div className="h-full bg-sky-400 rounded-full" style={{ width: `${Math.max(p.percentage, 4)}%` }} />
                   </div>
                 </div>
               ))}
             </div>
-          </div>
+          )
         )}
 
         {/* ========================================================================= */}
         {/* FREE CONTENT: AI ROAST (The Group Story + Primary User Profile) */}
         {/* ========================================================================= */}
-        <div className="flex flex-col gap-6 mt-2 animate-fadeIn">
+        {!reached(2) && (
+          <NextChapterButton
+            hook="אלה רק המספרים. עוד לא דיברנו על מה שכתבתם."
+            label="תראה לי את ההוכחות"
+            onClick={() => goToChapter(2)}
+          />
+        )}
+
+        {reached(2) && (
+        <div id="chapter-2" className="scroll-mt-24 flex flex-col gap-6 mt-2">
+          {!isFullPaid && (
+            <ChapterHeader chapter={2} title="עכשיו, המילים שלכם" sub="ציטוטים אמיתיים. אין לאן לברוח." />
+          )}
           {/* Group Story & Dynamic Analysis Card */}
           <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 text-white flex flex-col gap-4 shadow-lg">
             <div className="flex items-center justify-between border-b border-slate-700 pb-3">
@@ -438,24 +459,9 @@ export default function SummaryClient({ id }: { id: string }) {
                   </span>
                   <div className="flex flex-col gap-2">
                     {freeContent.dynamic_analysis.proof_quotes.map((q, qIdx) => (
-                      <div
-                        key={qIdx}
-                        className="self-start max-w-sm sm:max-w-md bg-[#dcf8c6] text-slate-900 rounded-2xl rounded-tl-xs px-4 py-2.5 shadow-sm"
-                      >
-                        <div className="flex items-center justify-between gap-4 mb-0.5">
-                          <span className="font-bold text-xs text-[#075e54]">
-                            {q.sender}
-                          </span>
-                          {q.context && (
-                            <span className="text-[10px] text-slate-500 font-mono">
-                              {q.context}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-sm font-medium leading-snug">
-                          &ldquo;{q.text}&rdquo;
-                        </p>
-                      </div>
+                      <Reveal key={qIdx} delay={400 + qIdx * 700} className="flex flex-col">
+                        <ChatBubble sender={q.sender} text={q.text} meta={q.context} mine={qIdx % 2 === 0} />
+                      </Reveal>
                     ))}
                   </div>
                 </div>
@@ -466,6 +472,21 @@ export default function SummaryClient({ id }: { id: string }) {
             </p>
           </div>
 
+          {!reached(3) && (
+            <NextChapterButton
+              hook="יש מישהו אחד שאחראי לרוב הבלגן הזה. מוכנים לשמוע מי?"
+              label="תחשוף את החשוד המרכזי"
+              onClick={() => goToChapter(3)}
+            />
+          )}
+        </div>
+        )}
+
+        {reached(3) && (
+        <div id="chapter-3" className="scroll-mt-24 flex flex-col gap-6">
+          {!isFullPaid && (
+            <ChapterHeader chapter={3} title="החשוד המרכזי" sub="מי שמדבר הכי הרבה, חוטף ראשון." />
+          )}
           {/* Primary User Profile (The Person who talks the most in the group) */}
           <div className="p-5 sm:p-6 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col gap-3 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 pb-3">
@@ -473,7 +494,7 @@ export default function SummaryClient({ id }: { id: string }) {
                 <span className="text-xl">🏆</span>
                 <div>
                   <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wider block">
-                    פרופיל סאטירי • הדמות שהכי מדברת בקבוצה
+                    מסדר זיהוי • הדמות שהכי מדברת בקבוצה
                   </span>
                   <h3 className="font-black text-slate-900 text-lg sm:text-xl">
                     {freeContent.primary_user_profile.user_name}
@@ -489,113 +510,41 @@ export default function SummaryClient({ id }: { id: string }) {
             </p>
           </div>
 
-          {/* Paywall Teasers: Dynamic hints about locked chapters */}
-          {paywallTeasers.length > 0 && !isFullPaid && (
-            <div className="flex flex-col gap-2 pt-2">
-              <p className="text-[11px] font-bold text-slate-500 uppercase tracking-widest px-1">
-                🔒 מה מחכה לכם בדוח המלא:
-              </p>
-              {paywallTeasers.map((hint, i) => (
-                <div
-                  key={i}
-                  className="flex items-start gap-3 px-4 py-3 rounded-2xl bg-slate-100 border border-slate-200 text-slate-700 text-xs sm:text-sm font-medium"
-                >
-                  <span className="text-base mt-0.5 shrink-0">
-                    {i === 0 ? "🎭" : i === 1 ? "🚩" : "🔮"}
-                  </span>
-                  <span>{hint}</span>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
+        )}
 
         {/* ========================================================================= */}
-        {/* IF NOT PAID: PAYWALL SCREEN */}
+        {/* PAYWALL LINE: everything from the second participant's lineup onward is locked */}
         {/* ========================================================================= */}
-        {!isFullPaid && (
-          <div className="relative mt-4 pt-6 border-t border-slate-200 flex flex-col gap-6">
-            {/* Blurred Teaser Preview */}
-            <div
-              aria-hidden="true"
-              className="relative select-none pointer-events-none filter blur-[7px] opacity-30 text-slate-400 space-y-6 leading-relaxed"
-            >
-              <div className="p-4 rounded-2xl border border-slate-200 bg-white">
-                <h3 className="font-bold text-lg text-slate-800">🎭 הפרופיל הפסיכולוגי של המשתתף השני</h3>
-                <p>שר הסינון ומנכ״ל אגף ה-V הכחולים... פאסיב אגרסיב דיגיטלי מתקדם...</p>
-              </div>
-              <div className="p-4 rounded-2xl border border-slate-200 bg-white">
-                <h3 className="font-bold text-lg text-slate-800">🚩 הדגלים האדומים והתכונות הרעילות</h3>
-                <p>תסמונת ההודעה הקולית המיותרת, ביטולים שיטתיים ותכנון-אובר של דברים שלא יקרו...</p>
-              </div>
-              <div className="p-4 rounded-2xl border border-slate-200 bg-white">
-                <h3 className="font-bold text-lg text-slate-800">🔮 פיל בחדר ותחזית ל-5 השנים הבאות</h3>
-                <p>מה שאף אחד לא מעז לומר בקשר הזה, ואיפה תמצאו את עצמכם בעוד 5 שנים...</p>
-              </div>
-            </div>
-
-            {/* Paywall CTA Card */}
-            <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-t from-white via-white/95 to-transparent rounded-2xl">
-              <div className="relative w-16 h-16 rounded-full overflow-hidden border-2 border-sky-600 shadow-md mb-2 bg-white">
-                <Image src="/jhon.jpg" alt="JHON Detective" fill className="object-cover" />
-              </div>
-
-              <h2 className="text-xl sm:text-2xl font-black text-slate-900 mb-1.5">
-                דוח החקירה המלא נעול 🔒
-              </h2>
-              <p className="text-slate-600 text-xs sm:text-sm max-w-md mb-4 leading-relaxed">
-                רוצים לגלות את הפרופיל של המשתתף השני, התכונות הרעילות המשותפות,
-                הפיל בחדר והתחזית ל-5 השנים הבאות?
-              </p>
-
-              {/* List of Unlocked Features */}
-              <div className="grid grid-cols-2 gap-2 text-[11px] font-bold text-slate-700 mb-5 max-w-sm w-full text-right">
-                <div className="flex items-center gap-1.5 bg-sky-50 px-2.5 py-1.5 rounded-lg border border-sky-100">
-                  <span>🎭</span>
-                  <span>פרופיל המשתתף השני</span>
-                </div>
-                <div className="flex items-center gap-1.5 bg-rose-50 px-2.5 py-1.5 rounded-lg border border-rose-100">
-                  <span>🚩</span>
-                  <span>תכונות רעילות והרגלים</span>
-                </div>
-                <div className="flex items-center gap-1.5 bg-amber-50 px-2.5 py-1.5 rounded-lg border border-amber-100">
-                  <span>🐘</span>
-                  <span>הפיל שבחדר (האמת המרה)</span>
-                </div>
-                <div className="flex items-center gap-1.5 bg-indigo-50 px-2.5 py-1.5 rounded-lg border border-indigo-100">
-                  <span>🔮</span>
-                  <span>תחזית ל-5 השנים הבאות</span>
-                </div>
-              </div>
-
-              {checkoutError && (
-                <div className="p-3 mb-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
-                  {checkoutError}
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={handleCheckout}
-                disabled={isCheckingOut}
-                className="w-full sm:w-auto px-8 py-4 rounded-2xl font-black text-white text-base sm:text-lg bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] transition-all shadow-md shadow-emerald-500/20 flex items-center justify-center gap-2.5 cursor-pointer"
-              >
-                {isCheckingOut ? (
-                  <span className="w-6 h-6 rounded-full border-2 border-white border-t-transparent animate-spin" aria-label="טוען" />
-                ) : (
-                  <>
-                    <span>פתח את הדוח המלא • 20 ₪</span>
-                    <span>⚡</span>
-                  </>
-                )}
-              </button>
-
-              <div className="mt-3 flex items-center gap-3 text-xs text-slate-500 font-medium">
-                <span>תשלום חד-פעמי ומאובטח</span>
-                <span>•</span>
-                <span>קישור אישי קבוע לשיתוף</span>
-              </div>
-            </div>
+        {!isFullPaid && reached(3) && (
+          <div id="chapter-4" className="scroll-mt-24 flex flex-col gap-6">
+            <ChapterHeader chapter={4} title="ועכשיו, הצד השני" sub="מכאן והלאה הכול כבר כתוב. רק מושחר." />
+            {lockedPreview && (
+              <SecondProfileLock
+                profile={lockedPreview.profile}
+                messageCount={stats?.participants.find((p) => p.name === lockedPreview.profile.user_name)?.count}
+                teaser={paywallTeasers[0]}
+                onUnlock={handleCheckout}
+                busy={isCheckingOut}
+                error={checkoutError}
+              />
+            )}
+            <Cliffhanger totalMessages={stats?.totalMessages} metrics={data.metrics} />
+            {lockedPreview ? (
+              <LockedDossier preview={lockedPreview} teasers={paywallTeasers} participants={stats?.participants || []} />
+            ) : (
+              paywallTeasers.map((hint, i) => (
+                <p key={i} className="px-4 py-3 rounded-2xl bg-slate-100 border border-slate-200 text-sm font-medium">
+                  🔒 {hint}
+                </p>
+              ))
+            )}
+            <UnlockCta
+              onUnlock={handleCheckout}
+              busy={isCheckingOut}
+              error={checkoutError}
+              otherName={lockedPreview?.profile.user_name}
+            />
           </div>
         )}
 
@@ -603,102 +552,180 @@ export default function SummaryClient({ id }: { id: string }) {
         {/* IF PAID: THE FULL PREMIUM CONTENT */}
         {/* ========================================================================= */}
         {isFullPaid && premiumContent && (
-          <div className="border-t border-slate-200 pt-8 flex flex-col gap-10 animate-fadeIn">
+          <div id="premium" className="scroll-mt-24 border-t border-slate-200 pt-8 flex flex-col gap-10">
             {/* 1. Secondary User Profile */}
-            <section className="flex flex-col gap-4">
-              <div className="flex items-center gap-2 border-b border-sky-100 pb-2">
-                <span className="text-2xl">🎭</span>
-                <h2 className="text-xl sm:text-2xl font-black text-slate-900">
-                  פרק 1: מסדר זיהוי – הפרופיל של {premiumContent.secondary_user_profile.user_name}
-                </h2>
-              </div>
-
-              <div className="p-5 sm:p-6 rounded-2xl bg-white border border-slate-200 shadow-xs flex flex-col gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-extrabold text-slate-900 text-lg">
-                    {premiumContent.secondary_user_profile.user_name}
-                  </h3>
-                  <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-900 font-bold text-xs border border-amber-200">
-                    {premiumContent.secondary_user_profile.roast_title}
-                  </span>
+            <Reveal>
+              <section className="flex flex-col gap-4">
+                <div className="flex items-center gap-2 border-b border-sky-100 pb-2">
+                  <span className="text-2xl">🎭</span>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">
+                    מסדר זיהוי: הפרופיל של {premiumContent.secondary_user_profile.user_name}
+                  </h2>
                 </div>
-                <p className="text-slate-700 text-sm sm:text-base leading-relaxed">
-                  {premiumContent.secondary_user_profile.psychological_analysis}
-                </p>
-              </div>
-            </section>
+                <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-br from-sky-50 to-indigo-50 border border-sky-200 shadow-xs flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-extrabold text-slate-900 text-lg">
+                      {premiumContent.secondary_user_profile.user_name}
+                    </h3>
+                    <span className="px-3 py-1 rounded-full bg-amber-300 text-slate-900 font-bold text-xs">
+                      {premiumContent.secondary_user_profile.roast_title}
+                    </span>
+                  </div>
+                  <p className="text-slate-700 text-sm sm:text-base leading-relaxed">
+                    {premiumContent.secondary_user_profile.psychological_analysis}
+                  </p>
+                </div>
+              </section>
+            </Reveal>
 
-            {/* 2. Toxic Traits */}
+            {premiumContent.additional_profiles?.map((profile) => (
+              <Reveal key={profile.user_name}>
+                <section className="flex flex-col gap-4">
+                <div className="flex items-center gap-2 border-b border-sky-100 pb-2">
+                  <span className="text-2xl">🎭</span>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">מסדר זיהוי: הפרופיל של {profile.user_name}</h2>
+                </div>
+                  <div className="p-5 sm:p-6 rounded-3xl bg-sky-50 border border-sky-200 flex flex-col gap-3">
+                    <span className="self-start px-3 py-1 rounded-full bg-amber-300 text-slate-900 font-bold text-xs">
+                      {profile.roast_title}
+                    </span>
+                    <p className="text-slate-700 text-sm sm:text-base leading-relaxed">{profile.psychological_analysis}</p>
+                  </div>
+                </section>
+              </Reveal>
+            ))}
+
+            {premiumContent.relationship_deep_dive && (
+              <Reveal>
+                <section className="flex flex-col gap-4">
+                <div className="flex items-center gap-2 border-b border-sky-100 pb-2">
+                  <span className="text-2xl">🧠</span>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">ניתוח העומק של הדינמיקה</h2>
+                </div>
+                  <p className="whitespace-pre-line text-slate-700 text-sm sm:text-base leading-relaxed">
+                    {premiumContent.relationship_deep_dive}
+                  </p>
+                </section>
+              </Reveal>
+            )}
+
+            {/* 2. Toxicity metrics */}
+            {premiumContent.toxicity_metrics && premiumContent.toxicity_metrics.length > 0 && (
+              <section className="flex flex-col gap-4">
+                <div className="flex items-center gap-2 border-b border-rose-100 pb-2">
+                  <span className="text-2xl">☣️</span>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">מד הרעילות</h2>
+                </div>
+                <ToxicityBars metrics={premiumContent.toxicity_metrics} />
+              </section>
+            )}
+
+            {/* 3. Toxic traits with evidence */}
             <section className="flex flex-col gap-4">
               <div className="flex items-center gap-2 border-b border-rose-100 pb-2">
                 <span className="text-2xl">🚩</span>
-                <h2 className="text-xl sm:text-2xl font-black text-slate-900">
-                  פרק 2: התכונות הרעילות והדגלים האדומים
-                </h2>
+                <h2 className="text-xl sm:text-2xl font-black text-slate-900">הדגלים האדומים</h2>
               </div>
-              <p className="text-xs text-slate-500">
-                דפוסי ההתנהגות המעצבנים והרעילים ביותר שזוהו בצ'אט שלכם:
-              </p>
-
-              <div className="grid grid-cols-1 gap-3">
+              <div className="grid grid-cols-1 gap-4">
                 {premiumContent.toxic_traits.map((trait, idx) => (
-                  <div
+                  <Reveal
                     key={idx}
-                    className="p-5 rounded-2xl bg-rose-50/60 border border-rose-200/80 flex flex-col gap-2"
+                    className="p-5 rounded-3xl bg-rose-50/70 border border-rose-200 flex flex-col gap-3"
                   >
                     <div className="flex items-center gap-2">
-                      <span className="w-6 h-6 rounded-full bg-rose-500 text-white font-extrabold text-xs flex items-center justify-center">
+                      <span className="w-7 h-7 rounded-full bg-rose-500 text-white font-extrabold text-xs flex items-center justify-center shrink-0">
                         #{idx + 1}
                       </span>
-                      <h4 className="font-black text-slate-900 text-base">
-                        {trait.trait_name}
-                      </h4>
+                      <h4 className="font-black text-slate-900 text-base sm:text-lg">{trait.trait_name}</h4>
                     </div>
-                    <p className="text-slate-700 text-sm leading-relaxed">
-                      {trait.explanation}
-                    </p>
-                  </div>
+                    <p className="text-slate-700 text-sm sm:text-base leading-relaxed">{trait.explanation}</p>
+                    {trait.evidence_quote && (
+                      <EvidenceBubble quote={trait.evidence_quote} mine={idx % 2 === 0} />
+                    )}
+                  </Reveal>
                 ))}
               </div>
             </section>
 
-            {/* 3. The Unspoken Truth */}
-            <section className="flex flex-col gap-4">
-              <div className="flex items-center gap-2 border-b border-amber-100 pb-2">
-                <span className="text-2xl">🐘</span>
-                <h2 className="text-xl sm:text-2xl font-black text-slate-900">
-                  פרק 3: הפיל שבחדר (מה שאף אחד מכם לא מעז לומר)
-                </h2>
-              </div>
+            {premiumContent.red_flags_verdict && (
+              <Reveal className="p-6 rounded-3xl bg-rose-600 text-white flex flex-col gap-2">
+                <h3 className="font-black text-base sm:text-lg">🚩 פסק הדין: מי הדגל האדום</h3>
+                <p className="text-sm sm:text-base leading-relaxed">{premiumContent.red_flags_verdict}</p>
+              </Reveal>
+            )}
 
-              <div className="p-6 rounded-2xl bg-amber-50/70 border border-amber-200 flex flex-col gap-3">
-                <p className="text-slate-800 text-sm sm:text-base leading-relaxed font-medium">
-                  {premiumContent.the_unspoken_truth}
-                </p>
-              </div>
-            </section>
-
-            {/* 4. Final Verdict */}
-            <section className="p-6 sm:p-8 rounded-2xl bg-slate-900 text-white flex flex-col gap-4 shadow-xl">
-              <div className="flex items-center gap-3">
-                <div className="relative w-10 h-10 rounded-full overflow-hidden border-2 border-amber-400 bg-white">
-                  <Image src="/jhon.jpg" alt="JHON" fill className="object-cover" />
+            {premiumContent.quote_receipts && premiumContent.quote_receipts.length > 0 && (
+              <section className="flex flex-col gap-4">
+                <div className="flex items-center gap-2 border-b border-amber-100 pb-2">
+                  <span className="text-2xl">🧾</span>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">הקבלות</h2>
                 </div>
-                <div>
-                  <h3 className="font-black text-base text-white">גזר הדין הסופי: איפה תהיו בעוד 5 שנים? 🔮</h3>
-                  <span className="text-xs text-amber-300 font-mono">מסקנות סופיות של החקירה</span>
+                {premiumContent.quote_receipts.map((receipt, idx) => (
+                  <Reveal key={idx} className="flex flex-col gap-2">
+                    <EvidenceBubble quote={receipt} mine={idx % 2 === 0} />
+                    <p className="text-slate-700 text-sm sm:text-base leading-relaxed font-medium">🎤 {receipt.roast}</p>
+                  </Reveal>
+                ))}
+              </section>
+            )}
+
+            {/* 4. Chat awards */}
+            {premiumContent.chat_awards && premiumContent.chat_awards.length > 0 && (
+              <section className="flex flex-col gap-4">
+                <div className="flex items-center gap-2 border-b border-amber-100 pb-2">
+                  <span className="text-2xl">🏆</span>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">פרסי הצ'אט</h2>
                 </div>
-              </div>
+                <AwardCards awards={premiumContent.chat_awards} />
+              </section>
+            )}
 
-              <p className="text-slate-200 text-sm sm:text-base leading-relaxed">
-                {premiumContent.final_verdict}
-              </p>
+            {/* 5. The Unspoken Truth + Final Verdict */}
+            <Reveal>
+              <section className="flex flex-col gap-4">
+                <div className="flex items-center gap-2 border-b border-amber-100 pb-2">
+                  <span className="text-2xl">🐘</span>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900">
+                    הפיל שבחדר (מה שאף אחד מכם לא מעז לומר)
+                  </h2>
+                </div>
+                <div className="p-6 rounded-3xl bg-amber-50/70 border border-amber-200">
+                  <p className="text-slate-800 text-sm sm:text-base leading-relaxed font-medium">
+                    {premiumContent.the_unspoken_truth}
+                  </p>
+                </div>
+              </section>
+            </Reveal>
 
-              <div className="flex items-center justify-between border-t border-slate-800 pt-4 text-xs">
-                <span className="font-bold text-amber-400">הבלש JHON 🔍</span>
-                <span className="text-slate-400">דוח Chat Roast מאומת</span>
-              </div>
-            </section>
+            {premiumContent.standup_roast && (
+              <Reveal>
+                <section className="p-6 sm:p-8 rounded-3xl bg-slate-950 text-white flex flex-col gap-4 shadow-xl">
+                  <h2 className="text-xl sm:text-2xl font-black">🎤 מופע הסטנדאפ המלא</h2>
+                  <p className="whitespace-pre-line text-slate-200 text-sm sm:text-base leading-loose">
+                    {premiumContent.standup_roast}
+                  </p>
+                </section>
+              </Reveal>
+            )}
+
+            <Reveal>
+              <section className="p-6 sm:p-8 rounded-3xl bg-slate-900 text-white flex flex-col gap-4 shadow-xl">
+                <div className="flex items-center gap-3">
+                  <div className="relative w-10 h-10 rounded-full overflow-hidden border-2 border-amber-400 bg-white shrink-0">
+                    <Image src="/jhon.jpg" alt="JHON" fill className="object-cover" />
+                  </div>
+                  <div>
+                    <h3 className="font-black text-base text-white">גזר הדין הסופי: איפה תהיו בעוד 5 שנים? 🔮</h3>
+                    <span className="text-xs text-amber-300 font-mono">מסקנות סופיות של החקירה</span>
+                  </div>
+                </div>
+                <p className="text-slate-200 text-sm sm:text-base leading-relaxed">{premiumContent.final_verdict}</p>
+                <div className="flex items-center justify-between border-t border-slate-800 pt-4 text-xs">
+                  <span className="font-bold text-amber-400">הבלש JHON 🔍</span>
+                  <span className="text-slate-400">דוח Chat Roast מאומת</span>
+                </div>
+              </section>
+            </Reveal>
 
             {/* Actions: Share & Print */}
             <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-slate-200">

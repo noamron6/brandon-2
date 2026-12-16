@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSummaryTeaser, getSummaryFull, getSummaryRaw } from "@/lib/db";
 import { FreeContent, PremiumContent } from "@/lib/types";
+import { buildLockedPreview } from "@/lib/lockedPreview";
 
 function normalizePremiumContent(paidText: string): PremiumContent | null {
   if (!paidText) return null;
@@ -220,6 +221,8 @@ export async function GET(
         title: fullRecord.title,
         intro: freeContent?.opening_intro || teaserData.intro || fullRecord.title,
         analysis_metadata: teaserData.analysis_metadata || null,
+        stats_roasts: teaserData.stats_roasts || null,
+        metrics: teaserData.metrics || null,
         free_content: freeContent,
         paywall_teasers: teaserData.paywall_teasers || teaserData.freeTeaser?.paywall_teasers || [],
         stats: teaserData.stats || null,
@@ -255,6 +258,8 @@ export async function GET(
           title: raw.title,
           intro: freeContent?.opening_intro || teaserData.intro || raw.title,
           analysis_metadata: teaserData.analysis_metadata || null,
+          stats_roasts: teaserData.stats_roasts || null,
+          metrics: teaserData.metrics || null,
           free_content: freeContent,
           paywall_teasers: teaserData.paywall_teasers || teaserData.freeTeaser?.paywall_teasers || [],
           stats: teaserData.stats || null,
@@ -298,6 +303,8 @@ export async function GET(
         title: teaser.title,
         intro: freeContent?.opening_intro || teaserData.intro || teaser.free_text,
         analysis_metadata: teaserData.analysis_metadata || null,
+        stats_roasts: teaserData.stats_roasts || null,
+        metrics: teaserData.metrics || null,
         free_content: freeContent,
         paywall_teasers: teaserData.paywall_teasers || teaserData.freeTeaser?.paywall_teasers || [],
         stats: teaserData.stats || null,
@@ -309,14 +316,21 @@ export async function GET(
       });
     }
 
+    // Redacted on the server: the premium text itself never leaves before payment
+    const premium = raw ? normalizePremiumContent(raw.paid_text) : null;
+    const lockedPreview = premium?.secondary_user_profile ? buildLockedPreview(premium) : null;
+
     return NextResponse.json({
       id: teaser.id,
       title: teaser.title,
       intro: freeContent?.opening_intro || teaserData.intro || teaser.free_text,
       analysis_metadata: teaserData.analysis_metadata || null,
+      stats_roasts: teaserData.stats_roasts || null,
+      metrics: teaserData.metrics || null,
       free_content: freeContent,
       paywall_teasers: teaserData.paywall_teasers || teaserData.freeTeaser?.paywall_teasers || [],
       stats: teaserData.stats || null,
+      locked_preview: lockedPreview,
       paid: false,
       created_at: teaser.created_at,
     });

@@ -3,11 +3,8 @@ import path from "path";
 import fs from "fs";
 import { SummaryRecord } from "./types";
 
-// Ensure data folder exists - prioritize Drive D where 239GB free space is available
-let dataDir = path.join(process.cwd(), "data");
-if (fs.existsSync("D:\\Users\\USER\\Desktop\\ברנדון 2")) {
-  dataDir = "D:\\Users\\USER\\Desktop\\ברנדון 2\\data";
-}
+// Ensure data folder exists
+const dataDir = path.join(process.cwd(), "data");
 
 if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });

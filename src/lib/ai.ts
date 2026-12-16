@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import {
   ChatContext,
+  ChatMetrics,
   ParticipantStat,
   ChatRoastReport,
 } from "./types";
@@ -11,73 +12,100 @@ import { ParsedMessage, isSystemOrGarbageMessage } from "./parser";
 // SYSTEM PROMPT
 // ─────────────────────────────────────────────
 
-const SYSTEM_PROMPT = `You are a brilliant, ruthless, and deeply cynical Israeli stand-up comedian and psychological profiler. Your job is to analyze a WhatsApp chat history and roast the participants mercilessly.
+const SYSTEM_PROMPT = `You are a brilliant, ruthless, deeply cynical Israeli stand-up comedian and psychological profiler. Your job is to read a WhatsApp chat summary and roast its participants mercilessly, like a headliner at a Tel Aviv comedy club who is exhausted by what he just read.
 
 CRITICAL INSTRUCTIONS:
-1. GENDER & TONE: First, analyze the names and chat text to determine the gender of the participants (Male, Female, or Mixed) and the relationship (Friends, Couple, Family). YOU MUST use the correct Hebrew pronouns and grammar for them.
-2. LENGTH & DEPTH: Do not write short, polite sentences. Write long, piercing, hilarious paragraphs. Exaggerate their flaws, mock their texting habits, and act exhausted by their nonsense.
-3. SLANG: Use modern, authentic Israeli slang (e.g., פומו, חיבס, נסחפים, קרינג', חיים בסרט).
-4. LANGUAGE: The output MUST be entirely in Hebrew (except JSON keys).
-5. QUOTES: Use ONLY real, verbatim quotes from the provided message sample. Never invent quotes. NEVER quote system messages like encryption notices or media omitted.
+1. GENDER & GRAMMAR: The user message names the PRIMARY USER (the person who uploaded the chat and is being addressed) and the relationship type. Infer each participant's gender from their name and from how they write (verb/adjective forms they use about themselves, e.g. "אני עייף" vs "אני עייפה"). Use perfectly accurate Hebrew grammar for every person: masculine / feminine / plural verbs, adjectives, pronouns and possessives. If a participant's gender is genuinely unclear, use a neutral phrasing instead of guessing. Report what you chose in "grammar_used".
+2. RELATIONSHIP: Use the declared chat type as the baseline, but correct it if the text clearly shows otherwise (e.g. "friends" that flirt like a couple). Report it in "inferred_relationship". Match the roast to it: couples get relationship-therapy-gone-wrong humor, friends get "nobody ever shows up" humor, family gets guilt and "did you eat" humor.
+3. LENGTH & DEPTH: Never write short, polite sentences. Write long, piercing, hilarious stand-up paragraphs with a setup, an escalation and a punchline. Hit the sentence counts demanded by the schema. Be specific: use the real names, real numbers and real quotes you were given. Generic jokes that could fit any chat are a failure.
+4. USE THE STATS: The user message contains computed statistics (talk ratio, who opens conversations, nicknames, peak day, longest silence, daily streak, late-night share, longest messages). The "stats_roasts" fields must roast those exact numbers. Never invent or alter a number; quote them exactly as given.
+5. SLANG & TONE: Natural, modern Israeli Hebrew with authentic slang (e.g. פומו, חיבס, קרינג', חיים בסרט, נסחפים). Cynical and savage but about their texting behaviour and personality, not their appearance, health, religion, ethnicity or tragedies.
+6. LANGUAGE: Every value must be in Hebrew (JSON keys stay in English). The only exceptions are the verbatim quotes, which keep their original language.
+7. QUOTES: Every "text" in proof_quotes and evidence_quote must be copied character-for-character from the numbered message sample. Never invent, translate, fix or shorten a quote. Never quote system messages (encryption notices, media omitted, deleted messages). Use different quotes for different slots. "context" is the date/time shown next to the message in the sample.
+8. PAYWALL TEASERS: They must tempt without giving away the premium content: name the hook (the other person's hidden profile, the toxicity metrics, the unspoken truth and the 5-year prediction) but never reveal the punchline.
 
-Return ONLY a valid JSON object with this exact structure, without any Markdown or text outside the JSON:
+Return ONLY a valid JSON object with exactly this structure, with no Markdown and no text outside the JSON:
 
 {
   "analysis_metadata": {
-    "inferred_relationship": "e.g., זוג, חברות טובות, חבורת בנים",
-    "grammar_used": "e.g., נקבה רבות, זכר רבים"
+    "inferred_relationship": "e.g. זוג, חברים הכי טובים, קבוצת חברים",
+    "grammar_used": "e.g. זכר רבים, נקבה יחידה וזכר יחיד"
+  },
+  "stats_roasts": {
+    "talk_ratio_roast": "1-2 biting sentences mocking who talks more and who initiates conversations, using the exact percentages.",
+    "rhythm_roast": "1-2 biting sentences mocking their peak day, longest silence, or late-night texting habits, using the exact numbers.",
+    "longest_message_roast": "1-2 biting sentences mocking their longest monologue/rant (refer to its length and content)."
   },
   "free_content": {
-    "headline": "A provocative, tabloid-style headline mentioning participant names.",
-    "opening_intro": "3-4 long sentences expressing shock and disgust. Mention the total messages and describe the vibe as if you suffered reading it.",
+    "headline": "Provocative tabloid-style headline mentioning the participants.",
+    "opening_intro": "4-5 long, hilarious sentences expressing shock and exhaustion after reading their chat. Mention the total message count.",
     "dynamic_analysis": {
-      "section_title": "A sarcastic title for their communication dynamic.",
-      "intro_text": "A full paragraph analyzing their weirdest shared habit.",
+      "section_title": "Sarcastic title for their dynamic.",
+      "intro_text": "A full, detailed paragraph (4-5 sentences) dissecting their weirdest shared texting habit.",
       "proof_quotes": [
-        {
-          "sender": "Name",
-          "context": "Time/Date or situation",
-          "text": "Exact verbatim quote 1 from the sample."
-        },
-        {
-          "sender": "Name",
-          "context": "Time/Date or situation",
-          "text": "Exact verbatim quote 2 from the sample."
-        }
+        { "sender": "Name", "context": "Date/Time", "text": "Exact real quote 1" },
+        { "sender": "Name", "context": "Date/Time", "text": "Exact real quote 2" }
       ],
-      "punchline_text": "2-3 sentences mocking these specific quotes."
+      "punchline_text": "3-4 sentences ruthlessly roasting those exact quotes."
     },
     "primary_user_profile": {
-      "user_name": "The primary user name.",
-      "roast_title": "Humiliating, funny Hebrew title.",
-      "psychological_analysis": "A deep, long mocking paragraph (4-5 sentences) analyzing their psychological flaws based on how they text."
+      "user_name": "Primary user name",
+      "roast_title": "Humiliating title",
+      "psychological_analysis": "5-6 long, piercing sentences analyzing their deep psychological flaws, ego, or desperation based on their texts."
     }
   },
   "paywall_teasers": [
-    "A brutal hint about the other participant's profile.",
-    "A hint about their red flags or toxic habits.",
-    "A satirical prediction about their future together."
+    "Specific, irresistible teaser about the secondary user's hidden psychological profile",
+    "Specific teaser about their toxic metrics & red flags",
+    "Specific teaser about the 'unspoken truth' and the 5-year prediction"
   ],
   "premium_content": {
     "secondary_user_profile": {
-      "user_name": "The other main participant.",
-      "roast_title": "Humiliating title for them.",
-      "psychological_analysis": "A deep, long mocking paragraph (4-5 sentences) roasting them for being passive-aggressive, needy, or delusional."
+      "user_name": "Other main participant name",
+      "roast_title": "Humiliating title",
+      "psychological_analysis": "5-6 long, piercing sentences roasting their passive-aggressiveness, ghosting, or delusion."
     },
+    "toxicity_metrics": [
+      { "label": "רמת פאסיב-אגרסיב", "percentage": 85, "roast": "Short punchy explanation" },
+      { "label": "תלותיות וחרדת נטישה", "percentage": 92, "roast": "Short punchy explanation" },
+      { "label": "סיכוי שתדברו ב-2030", "percentage": 14, "roast": "Short punchy explanation" }
+    ],
     "toxic_traits": [
       {
-        "trait_name": "Name of a toxic trait they share.",
-        "explanation": "A hilarious paragraph explaining how this trait manifests in their daily texts."
+        "trait_name": "Toxic habit 1 title",
+        "explanation": "A long, hilarious 4-5 sentence paragraph detailing how this plays out in their texts.",
+        "evidence_quote": { "sender": "Name", "text": "Real quote proving this trait" }
       },
       {
-        "trait_name": "Another toxic trait.",
-        "explanation": "Roasting their specific annoying habits."
+        "trait_name": "Toxic habit 2 title",
+        "explanation": "A long, hilarious 4-5 sentence paragraph roasting another annoying habit.",
+        "evidence_quote": { "sender": "Name", "text": "Real quote proving this trait" }
+      },
+      {
+        "trait_name": "Toxic habit 3 title",
+        "explanation": "A long, hilarious 4-5 sentence paragraph roasting a third flaw.",
+        "evidence_quote": { "sender": "Name", "text": "Real quote proving this trait" }
       }
     ],
-    "the_unspoken_truth": "A brutal, funny paragraph revealing the elephant in the room about their relationship.",
-    "final_verdict": "A long concluding paragraph summarizing where this relationship is heading in 5 years."
+    "chat_awards": [
+      { "award_title": "e.g. פרס מלך הסינונים", "winner": "Name", "reason": "2-3 funny sentences explaining why they won." },
+      { "award_title": "e.g. פרס החופר המצטיין", "winner": "Name", "reason": "2-3 funny sentences explaining why they won." }
+    ],
+    "additional_profiles": [
+      { "user_name": "Name", "roast_title": "Humiliating title", "psychological_analysis": "4-5 long, piercing sentences." }
+    ],
+    "relationship_deep_dive": "8-10 sentences dissecting the group/relationship dynamics: who chases, who disappears, who holds the power, what role each one plays, using real numbers and moments.",
+    "red_flags_verdict": "4-5 sentences: the overall Red Flags ruling, who is the biggest red flag and why.",
+    "quote_receipts": [
+      { "sender": "Name", "text": "Exact embarrassing quote", "roast": "2 savage sentences about this specific message" }
+    ],
+    "standup_roast": "A full stand-up set of 3 paragraphs separated by \\n\\n (at least 12 sentences in total) about these people, with callbacks to their real quotes and a closing punchline.",
+    "the_unspoken_truth": "A brutal, insightful, hilarious 5-sentence paragraph revealing the elephant in the room about their relationship.",
+    "final_verdict": "A grand finale 5-sentence paragraph predicting where this relationship will be in 5 years."
   }
-}`;
+}
+
+The three toxicity_metrics keep exactly the three labels shown above; "percentage" is an integer 0-100 that you choose from the evidence (the third one is the chance they still talk in 2030). The numbers in the example are placeholders. "winner" in chat_awards must be one of the participant names. "additional_profiles" holds one profile for every participant other than the primary and secondary users (at most 4, busiest first); return [] for a two-person chat. "quote_receipts" holds 4 different quotes, not reused from other slots, under the same verbatim rule as rule 7.`;
 
 // ─────────────────────────────────────────────
 // ZOD VALIDATION SCHEMA
@@ -100,6 +128,11 @@ const ChatRoastZodSchema = z.object({
     inferred_relationship: z.string().min(2),
     grammar_used: z.string().min(2),
   }),
+  stats_roasts: z.object({
+    talk_ratio_roast: z.string().min(10),
+    rhythm_roast: z.string().min(10),
+    longest_message_roast: z.string().min(10),
+  }),
   free_content: z.object({
     headline: z.string().min(5),
     opening_intro: z.string().min(20),
@@ -114,12 +147,40 @@ const ChatRoastZodSchema = z.object({
   paywall_teasers: z.array(z.string().min(5)).min(1).max(5),
   premium_content: z.object({
     secondary_user_profile: UserRoastProfileSchema,
-    toxic_traits: z.array(
-      z.object({
-        trait_name: z.string().min(3),
-        explanation: z.string().min(10),
-      })
-    ).min(1),
+    toxicity_metrics: z
+      .array(
+        z.object({
+          label: z.string().min(2),
+          percentage: z.coerce.number().min(0).max(100).transform((n) => Math.round(n)),
+          roast: z.string().min(5),
+        })
+      )
+      .min(3),
+    toxic_traits: z
+      .array(
+        z.object({
+          trait_name: z.string().min(3),
+          explanation: z.string().min(10),
+          evidence_quote: z.object({ sender: z.string(), text: z.string().min(1) }),
+        })
+      )
+      .min(3),
+    chat_awards: z
+      .array(
+        z.object({
+          award_title: z.string().min(3),
+          winner: z.string().min(1),
+          reason: z.string().min(10),
+        })
+      )
+      .min(2),
+    additional_profiles: z.array(UserRoastProfileSchema).default([]),
+    relationship_deep_dive: z.string().min(100),
+    red_flags_verdict: z.string().min(40),
+    quote_receipts: z
+      .array(z.object({ sender: z.string().min(1), text: z.string().min(1), roast: z.string().min(10) }))
+      .min(2),
+    standup_roast: z.string().min(200),
     the_unspoken_truth: z.string().min(20),
     final_verdict: z.string().min(20),
   }),
@@ -143,6 +204,7 @@ function cleanAndParseJson(raw: string): any {
 // GEMINI CALLER (REST)
 // ─────────────────────────────────────────────
 
+const MIN_QUOTE_WORDS = 4;
 const GEMINI_MAX_ATTEMPTS = 3;
 const GEMINI_RETRY_DELAY_MS = 2000;
 
@@ -168,6 +230,7 @@ async function callGemini(apiKey: string, prompt: string): Promise<ChatRoastCont
           ],
           generationConfig: {
             temperature: 0.92,
+            maxOutputTokens: 32768,
             responseMimeType: "application/json",
           },
         }),
@@ -202,7 +265,7 @@ async function callClaude(apiKey: string, prompt: string): Promise<any> {
 
   const response: any = await (anthropic.messages.create as any)({
     model,
-    max_tokens: 3000,
+    max_tokens: 8000,
     temperature: 0.93,
     system: SYSTEM_PROMPT,
     messages: [{ role: "user", content: prompt }],
@@ -217,6 +280,55 @@ async function callClaude(apiKey: string, prompt: string): Promise<any> {
 }
 
 // ─────────────────────────────────────────────
+// STATS -> PROMPT TEXT
+// ─────────────────────────────────────────────
+
+function clip(text: string, max = 400): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+}
+
+function formatMetricsForPrompt(m: ChatMetrics): string {
+  const lines: string[] = [];
+  lines.push(
+    `- Talk ratio: ${m.participantBreakdown.map((p) => `${p.name} ${p.percentage}% (${p.messages} messages)`).join(", ")}`
+  );
+  if (m.conversationStarters.totalStarts > 0) {
+    lines.push(
+      `- Who opens the conversation (after ${m.conversationStarters.silenceThresholdHours}+ hours of silence, ${m.conversationStarters.totalStarts} times total): ${m.conversationStarters.byParticipant
+        .map((p) => `${p.name} ${p.percentage}% (${p.starts})`)
+        .join(", ")}`
+    );
+  }
+  const nick = m.nicknames.filter((n) => n.nickname);
+  if (nick.length) {
+    lines.push(`- Favorite term of address: ${nick.map((n) => `${n.name} says "${n.nickname}" ${n.count} times`).join(", ")}`);
+  }
+  const r = m.activityRhythm;
+  if (r) {
+    if (r.peakDay) lines.push(`- Peak day: ${r.peakDay.date} with ${r.peakDay.messages} messages`);
+    if (r.longestSilence)
+      lines.push(`- Longest silence: ${r.longestSilence.days} days (${r.longestSilence.hours} hours), from ${r.longestSilence.from} to ${r.longestSilence.to}`);
+    if (r.longestStreak) lines.push(`- Longest daily streak: ${r.longestStreak.days} consecutive days`);
+    if (r.peakHour) lines.push(`- Peak hour: ${String(r.peakHour.hour).padStart(2, "0")}:00`);
+    lines.push(`- Late-night messages (after ${r.lateNightStartHour}:00): ${r.lateNightPercentage}%`);
+  }
+  for (const l of m.longestMessages) {
+    lines.push(`- Longest message by ${l.name}: ${l.wordCount} words${l.date ? ` on ${l.date}` : ""}: "${clip(l.text)}"`);
+  }
+  return lines.join("\n");
+}
+
+/** "Receipts" are shown as real messages, so drop any the model didn't copy from the chat. */
+function keepRealReceipts(report: ChatRoastContent, messages: ParsedMessage[]): ChatRoastContent {
+  const flat = (t: string) => t.replace(/\s+/g, " ").trim();
+  const quote_receipts = report.premium_content.quote_receipts.filter((r) =>
+    messages.some((m) => m.sender === r.sender && flat(m.text).includes(flat(r.text)))
+  );
+  return { ...report, premium_content: { ...report.premium_content, quote_receipts } };
+}
+
+// ─────────────────────────────────────────────
 // MAIN GENERATOR (Calls Gemini or Claude)
 // ─────────────────────────────────────────────
 
@@ -225,19 +337,15 @@ export async function generateChatRoastReport(
   context: ChatContext,
   userParticipant: string | undefined,
   totalMessages: number,
-  sampleMessages: ParsedMessage[]
+  sampleMessages: ParsedMessage[],
+  metrics?: ChatMetrics
 ): Promise<ChatRoastReport> {
   const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   const anthropicKey = process.env.ANTHROPIC_API_KEY;
 
-  // Filter messages to clean out WhatsApp system disclaimers
+  // Quotes must be real conversation: no system/media lines and at least 4 words (CLAUDE.md rule 2).
   const filteredMessages = sampleMessages.filter(
-    (m) =>
-      !isSystemOrGarbageMessage(m.text) &&
-      m.text.length >= 3 &&
-      !m.text.includes("הוצפנו") &&
-      !m.text.includes("מוצפנות") &&
-      !m.text.includes("שיחה קולית")
+    (m) => !isSystemOrGarbageMessage(m.text) && m.text.split(/\s+/).filter(Boolean).length >= MIN_QUOTE_WORDS
   );
 
   const hasGemini = Boolean(geminiKey?.trim()) && !geminiKey!.includes("your-gemini-key");
@@ -254,8 +362,9 @@ export async function generateChatRoastReport(
     family: "קבוצה משפחתית",
   };
 
+  const primaryUser = userParticipant || participants[0]?.name || "לא ידוע";
   const otherNames = participants
-    .filter((p) => p.name !== userParticipant)
+    .filter((p) => p.name !== primaryUser)
     .map((p) => p.name)
     .join(", ");
 
@@ -263,23 +372,26 @@ export async function generateChatRoastReport(
     .map((p) => `${p.name}: ${p.count} הודעות (${p.percentage}%)`)
     .join(", ");
 
-  // Pick up to 50 genuine conversation messages across the chat
-  const step = Math.max(1, Math.floor(filteredMessages.length / 50));
+  // Pick up to 60 genuine conversation messages spread across the chat
+  const step = Math.max(1, Math.floor(filteredMessages.length / 60));
   const messageSample = filteredMessages
     .filter((_, i) => i % step === 0)
-    .slice(0, 50)
-    .map((m) => `[${m.time || "?"}] ${m.sender}: ${m.text}`)
+    .slice(0, 60)
+    .map((m, i) => `${i + 1}. [${m.time || "?"}] ${m.sender}: ${m.text}`)
     .join("\n");
 
   const userPrompt = `Analyze this chat and generate the full roast report.
 
-- Primary User: ${userParticipant || participants[0]?.name || "לא ידוע"}
+- Primary User (the person being addressed; infer gender from name and text): ${primaryUser}
 - Other Participants: ${otherNames || "לא ידוע"}
-- Chat Type: ${contextHebrewMap[context] || "קבוצת חברים"}
+- Declared relationship / chat type: ${contextHebrewMap[context] || "קבוצת חברים"}
 - Total Messages: ${totalMessages}
 - Participant breakdown: ${participantBreakdown}
 
-Selected messages for quotes (use ONLY these real messages for proof_quotes — exact verbatim text):
+Computed statistics (exact numbers, use them as-is in stats_roasts):
+${metrics ? formatMetricsForPrompt(metrics) : "(not available)"}
+
+Numbered message sample. Every quote you output must be copied verbatim from one of these lines (without the number or the sender prefix):
 ${messageSample || "(no sample available)"}
 
 Generate the JSON now.`;
@@ -290,7 +402,7 @@ Generate the JSON now.`;
       console.log("[AI Chat Roast] Calling Google Gemini...");
       const report = await callGemini(geminiKey!, userPrompt);
       return {
-        ...report,
+        ...keepRealReceipts(report, filteredMessages),
         stats: { totalMessages, participants },
       } as ChatRoastReport;
     } catch (err: any) {
@@ -305,7 +417,7 @@ Generate the JSON now.`;
       const rawJson = await callClaude(anthropicKey!, userPrompt);
       const validated = ChatRoastZodSchema.parse(rawJson);
       return {
-        ...validated,
+        ...keepRealReceipts(validated, filteredMessages),
         stats: { totalMessages, participants },
       } as ChatRoastReport;
     } catch (err: any) {
